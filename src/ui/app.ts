@@ -1,0 +1,360 @@
+import type { Game, GameEvent, QuestPayout, DrillPayout, AwayReport } from '../core/game';
+import { masteryXpAt, skillXpAt } from '../core/game';
+import type { DrillDef, DrillResult, QuestId, QuestResult, Resource, Settings, Sfx } from '../core/types';
+import { RANK_NAMES } from '../core/types';
+import { exportCode } from '../core/state';
+import { fmt, mult, pct, time } from '../core/format';
+import { HELPER, HELPERS } from '../content/helpers';
+import { UPGRADE } from '../content/upgrades';
+import { DRILLS } from '../content/drills';
+import { COLLECTIBLES } from '../content/collectibles';
+import { DRILL_UNLOCK, PERKS, QUEST_DEFS, RES_NAMES, SHED, SKILLS, ZONES } from '../content/meta';
+import { ACHIEVEMENTS, TODOS } from '../content/goals';
+import { GEAR, HELPER_ICONS, RES_ICONS, RIBBON, RIG_ICON, TAB_ICONS, TICKET, TIN } from './icons';
+import { View, h, svg } from './dom';
+
+export interface Actions {
+  startDrill(d: DrillDef): void;
+  startQuest(id: QuestId, practice: boolean): void;
+  settingsChanged(): void;
+  importSave(code: string): void;
+  wipe(): void;
+}
+type Tab = keyof typeof TAB_ICONS;
+const TABS: { id: Tab; name: string }[] = [
+  { id: 'shop', name: 'Shop' }, { id: 'drills', name: 'Drills' }, { id: 'quests', name: 'Quests' },
+  { id: 'shed', name: 'Shed' }, { id: 'trip', name: 'Trip' }, { id: 'almanac', name: 'Almanac' },
+];
+const RES: Resource[] = ['fish', 'mulch', 'glow', 'chalk'];
+
+export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions) {
+  const s = () => game.s;
+  let tab: Tab = 'shop', amount: 1 | 10 | 100 | 0 = 1;
+
+  // ---------- Frame ----------
+  const range = h('div.range'), quest = h('div.quest', { hidden: true });
+  const toasts = h('div.toasts', { role: 'status', 'aria-live': 'polite' });
+  const modalHost = h('div.modals');
+  const tin = h('strong.tin-n');
+  const hud = new View('div.hud', () => s().buffs.map((b) => b.id).join() + s().todo, (v) => {
+    const todo = TODOS[s().todo];
+    return [
+      h('div.counter', null, svg(TIN), h('div', null, tin, v.text('span.rate', () => `${fmt(game.tps())} tin per second`))),
+      h('div.flow', { title: 'Flow multiplies all tin. Keep hitting things to fill it.' },
+        h('span', null, 'Flow'), v.bar('b.bar', () => s().flow), v.text('strong', () => mult(Math.round(game.flowMult() * 100) / 100))),
+      ...s().buffs.map((b) => h('div.buff', null, h('span', null, `${b.name} ${mult(b.mult)}`), v.bar('b.bar', () => { const x = s().buffs.find((y) => y.id === b.id); return x ? x.left / x.total : 0; }))),
+      todo && h('div.todo', null, h('span', null, 'To do'), h('strong', null, todo.text), todo.at && v.bar('b.bar', () => { const [a, n] = todo.at!(game); return a / n; })),
+    ];
+  });
+  const gear = h('button.gear', { id: 'open-settings', 'aria-label': 'Settings', onclick: () => { sfx.play('click'); settings(); } }, svg(GEAR));
+  const lockHint = h('div.lock-hint', { hidden: true }, 'Press Esc for your mouse back');
+  const stage = h('div.stage', null, range, hud.el, gear, lockHint, toasts);
+
+  const body = h('div.panel-body');
+  const tabBtns = TABS.map((t) => h('button', { id: `tab-${t.id}`, role: 'tab', onclick: () => { sfx.play('click'); show(t.id); } }, svg(TAB_ICONS[t.id]), h('span', null, t.name)));
+  const panel = h('aside.panel', null, h('nav.tabs', { role: 'tablist', 'aria-label': 'Sections' }, ...tabBtns), body);
+  root.replaceChildren(stage, panel, quest, modalHost);
+
+  const buy = (ok: boolean) => { sfx.play(ok ? 'buy' : 'deny'); if (ok) tick(); };
+  const price = (v: View, get: () => string, can: () => boolean, onclick: () => void, id: string, label = '') => {
+    const b = h('button.buy', { id, onclick }, label && h('small', null, label), v.text('span', get));
+    v.watch(can, (c) => { b.classList.toggle('can', c); b.setAttribute('aria-disabled', String(!c)); });
+    return b;
+  };
+  const lit = (v: View, el: HTMLElement, can: () => boolean) => { v.watch(can, (c) => { el.classList.toggle('lit', c); }); return el; };
+
+  // ---------- Shop ----------
+  const count = (id: string) => (amount === 0 ? Math.max(1, game.maxBuy(id)) : amount);
+  const shop = new View('div.view', () => [amount, s().upgrades.length, game.openUpgrades().map((u) => u.id), HELPERS.map((_, i) => +game.helperVisible(i)).join('')].join('|'), (v) => {
+    const ups = game.openUpgrades().slice(0, 6);
+    const next = HELPERS.find((_, i) => !game.helperVisible(i));
+    return [
+      lit(v, h('div.row.rig', null, svg(RIG_ICON, 'pic'),
+        h('div.info', null, h('strong', null, 'Your slingshot'), v.text('span', () => `Level ${s().rig}. A hit pays about ${fmt(game.shotValue())}`)),
+        price(v, () => fmt(game.rigCost()), () => s().tin >= game.rigCost(), () => buy(game.buyRig()), 'buy-rig', 'Improve')), () => s().tin >= game.rigCost()),
+      ups.length > 0 && h('h2', null, 'Upgrades'),
+      ups.length > 0 && h('div.ups', null, ...ups.map((u) => lit(v, h('button.up', { id: `up-${u.id}`, onclick: () => buy(game.buyUpgrade(u.id)) },
+        u.fx.t === 'helper' ? svg(HELPER_ICONS[u.fx.id], 'pic') : svg(u.fx.t === 'all' ? TIN : RIG_ICON, 'pic'),
+        h('span', null, h('strong', null, u.name), h('span', null, u.blurb)), h('b', null, fmt(u.cost))), () => s().tin >= UPGRADE[u.id].cost))),
+      h('div.head', null, h('h2', null, 'Helpers'), h('div.seg', { role: 'group', 'aria-label': 'How many to buy' },
+        ...([1, 10, 100, 0] as const).map((n) => h('button', { id: `amt-${n}`, 'aria-pressed': String(amount === n), onclick: () => { amount = n; sfx.play('click'); tick(); } }, n ? `${n}` : 'Max')))),
+      ...HELPERS.filter((_, i) => game.helperVisible(i)).map((d) => {
+        const can = () => s().tin >= game.helperCost(d.id, count(d.id));
+        return lit(v, h('div.row', { title: d.blurb }, svg(HELPER_ICONS[d.id], 'pic'),
+          h('div.info', null, h('strong', null, d.name),
+            v.text('span', () => game.owned(d.id) ? `${fmt(game.helperRate(d.id) * game.owned(d.id))}/s, ${pct(game.helperRate(d.id) * game.owned(d.id) / (game.baseTps() || 1))} of the total` : d.blurb),
+            v.bar('b.bar', () => { const n = game.nextMilestone(d.id); return n ? game.owned(d.id) / n : 1; }),
+            v.text('small', () => { const n = game.nextMilestone(d.id); return n ? `Doubles at ${n}` : 'Fully doubled'; })),
+          v.text('em', () => String(game.owned(d.id))),
+          price(v, () => fmt(game.helperCost(d.id, count(d.id))), can, () => buy(game.buyHelper(d.id, count(d.id))), `buy-${d.id}`, amount === 1 ? 'Hire' : `Hire ${amount || 'max'}`)), can);
+      }),
+      next && h('p.hint', null, `Someone new turns up at ${fmt(next.cost * 0.5)} tin.`),
+    ];
+  });
+
+  // ---------- Drills ----------
+  const rankDots = (r: number) => h('div.dots', { role: 'img', 'aria-label': `Rank ${RANK_NAMES[r]}` }, ...[1, 2, 3, 4, 5].map((i) => h(i <= r ? 'i.on' : 'i')));
+  const spark = (xs: number[]) => {
+    const e = h('div.spark', { role: 'img', 'aria-label': `Last ${xs.length} scores, latest ${xs.at(-1)}` }), top = Math.max(...xs, 1);
+    e.append(...xs.slice(-20).map((x) => h('i', { style: `height:${Math.max(6, (x / top) * 100)}%` })));
+    return e;
+  };
+  const drills = new View('div.view', () => DRILLS.map((d) => [+game.drillOpen(d.id), s().drills[d.id]?.plays ?? 0].join(':')).join() + s().xp.speed.toFixed(0).length, (v) => [
+    h('p.lead', null, 'Thirty seconds, one skill. Your best rank in each drill raises all tin by 6% a step, for good.'),
+    ...DRILLS.map((d) => {
+      const r = s().drills[d.id];
+      if (!game.drillOpen(d.id)) return h('div.card.locked', null, h('strong', null, d.name), h('span', null, `Opens at ${fmt(DRILL_UNLOCK[d.id])} tin earned`));
+      const nextT = r ? (d.thresholds as number[])[r.rank] : d.thresholds[0];
+      return h('div.card', null,
+        h('div.card-top', null, h('strong', null, d.name), rankDots(r?.rank ?? 0)),
+        h('p', null, d.blurb),
+        r && h('div.facts', null, h('span', null, 'Best ', h('b', null, String(Math.round(r.best)))), h('span', null, `${RANK_NAMES[r.rank]}${nextT ? `, ${RANK_NAMES[r.rank + 1]} at ${nextT}` : ''}`), !!r.bestReaction && d.id === 'quickdraw' && h('span', null, `Reaction ${r.bestReaction} ms`)),
+        r && r.history.length > 1 && spark(r.history),
+        h('div.card-foot', null,
+          v.text('span', () => { const f = s().drills[d.id]?.fresh ?? 1; return f > 0.98 ? 'Full pay' : `Pays ${pct(f)}, rising`; }),
+          h('button.go', { id: `drill-${d.id}`, onclick: () => act.startDrill(d) }, 'Start')));
+    }),
+  ]);
+
+  // ---------- Quests ----------
+  const quests = new View('div.view', () => [Math.floor(s().tickets), ...QUEST_DEFS.map((q) => [+game.questOpen(q.id), s().quests[q.id].plays].join(':'))].join(), (v) => [
+    h('div.tickets', null, svg(TICKET), h('div', null, h('strong', null, `${s().tickets} ${s().tickets === 1 ? 'ticket' : 'tickets'}`),
+      v.text('span', () => s().tickets >= game.ticketMax() ? 'Full. Go and play.' : `Next one in ${time(game.ticketEvery() - s().ticketT)}`))),
+    ...QUEST_DEFS.map((q) => {
+      if (!game.questOpen(q.id)) return h('div.card.locked', null, h('strong', null, q.name), h('span', null, `Opens at ${fmt(q.unlock)} tin earned`));
+      const m = game.mastery(q.id), st = s().quests[q.id], has = s().tickets > 0;
+      return h('div.card', null,
+        h('div.card-top', null, svg(RES_ICONS[q.res], 'pic'), h('strong', null, q.name), h('em', null, `Lv ${m}`)),
+        h('p', null, q.blurb),
+        m < 20 && v.bar('b.bar', () => (st.xp - masteryXpAt(m)) / (masteryXpAt(m + 1) - masteryXpAt(m))),
+        h('div.facts', null, st.plays > 0 && h('span', null, 'Best ', h('b', null, String(st.best))),
+          h('span', null, m >= 5 ? `${q.keeper} bring in ${fmt(game.trickle(q.id))} ${RES_NAMES[q.res].toLowerCase()} an hour` : `Pays ${RES_NAMES[q.res].toLowerCase()} for the Shed`)),
+        h('div.card-foot', null, h('button.quiet', { id: `practice-${q.id}`, onclick: () => act.startQuest(q.id, true) }, 'Practise free'),
+          h('button.go', { id: `quest-${q.id}`, 'aria-disabled': String(!has), onclick: () => has ? act.startQuest(q.id, false) : (sfx.play('deny'), toast('No tickets', 'One prints every few minutes. Practice is free.')) }, 'Use a ticket')));
+    }),
+  ]);
+
+  // ---------- Shed ----------
+  const shed = new View('div.view', () => JSON.stringify(s().shed) + QUEST_DEFS.map((q) => +game.questOpen(q.id)).join(''), (v) => [
+    h('div.res', null, ...RES.map((r) => h('div', { title: RES_NAMES[r] }, svg(RES_ICONS[r]), v.text('strong', () => fmt(Math.floor(s().res[r]))), h('span', null, RES_NAMES[r])))),
+    h('p.lead', null, 'Built from side-quest hauls. Everything here survives a road trip.'),
+    ...SHED.map((d) => {
+      const lvl = game.shed(d.id), done = lvl >= d.max;
+      return lit(v, h('div.row', null, h('div.info', null, h('strong', null, d.name), h('span', null, d.per)), h('em', null, String(lvl)),
+        done ? h('span.max', null, 'Finished') : (() => {
+          const b = h('button.buy.multi', { id: `shed-${d.id}`, onclick: () => buy(game.buyShed(d.id)) },
+            ...Object.entries(game.shedCost(d.id)).map(([r, c]) => h('span', null, svg(RES_ICONS[r as Resource]), fmt(c!))));
+          v.watch(() => game.canShed(d.id), (c) => { b.classList.toggle('can', c); b.setAttribute('aria-disabled', String(!c)); });
+          return b;
+        })()), () => !done && game.canShed(d.id));
+    }),
+  ]);
+
+  // ---------- Trip ----------
+  const trip = new View('div.view', () => [s().ribbons, s().ribbonsEver, JSON.stringify(s().perks), s().zone, game.ribbonGain() > 0].join('|'), (v) => {
+    const go = h('button.go.big', { id: 'road-trip', onclick: confirmTrip }, 'Take a road trip');
+    v.watch(() => game.ribbonGain() > 0, (c) => { go.setAttribute('aria-disabled', String(!c)); });
+    return [
+      h('div.trip', null, svg(RIBBON), h('div', null,
+        v.text('strong', () => `${fmt(game.ribbonGain())} ${game.ribbonGain() === 1 ? 'ribbon' : 'ribbons'} waiting`),
+        v.text('span', () => `Next at ${fmt(game.ribbonNextAt())} tin this trip. You have ${fmt(s().runTin)}.`))),
+      h('p.lead', null, 'Sell the lot and start again somewhere better. You keep your aim, ranks, Shed, finds and ribbons. Every ribbon you ever win raises all tin, for good.'),
+      go,
+      h('div.head', null, h('h2', null, 'Perks'), h('span.purse', null, svg(RIBBON), `${fmt(s().ribbons)} to spend`)),
+      ...PERKS.map((p) => {
+        const l = game.perk(p.id), done = l >= p.max, can = () => !done && s().ribbons >= game.perkCost(p.id);
+        return lit(v, h('div.row', null, h('div.info', null, h('strong', null, p.name), h('span', null, p.per)), h('em', null, String(l)),
+          done ? h('span.max', null, 'Finished') : price(v, () => fmt(game.perkCost(p.id)), can, () => buy(game.buyPerk(p.id)), `perk-${p.id}`, 'Ribbons')), can);
+      }),
+      h('h2', null, 'Locations'),
+      ...ZONES.map((z) => {
+        const open = game.zoneOpen(z.id), here = s().zone === z.id;
+        return h(`div.card${open ? '' : '.locked'}`, null, h('div.card-top', null, h('strong', null, z.name), h('em', null, mult(z.mult))),
+          open ? h('p', null, z.blurb) : h('span', null, `Opens at ${fmt(z.ribbons)} ribbons ever won`),
+          open && h('div.card-foot', null, h('span', null, here ? 'You are here' : ''), !here && h('button.quiet', { id: `zone-${z.id}`, onclick: () => { game.setZone(z.id); sfx.play('whoosh'); tick(); } }, 'Move here')));
+      }),
+    ];
+  });
+  function confirmTrip() {
+    const g = game.ribbonGain();
+    if (g < 1) { sfx.play('deny'); return; }
+    modal('Pack up and go?', [
+      h('p', null, `You will win ${fmt(g)} blue ${g === 1 ? 'ribbon' : 'ribbons'}. Your tin, helpers, upgrades and slingshot stay behind.`),
+      s().prestiges === 0 && h('p', null, 'The first trip is the big one: everything after it goes faster.'),
+    ], [{ label: 'Stay a while' }, { label: `Go, for ${fmt(g)} ${g === 1 ? 'ribbon' : 'ribbons'}`, main: true, run: () => { game.prestige(); sfx.play('ribbon'); show('trip'); } }]);
+  }
+
+  // ---------- Almanac ----------
+  const almanac = new View('div.view', () => [s().achievements.length, game.collected(), SKILLS.map((k) => game.level(k.id)), game.rankPoints(), s().ribbonsEver, s().perks.word, s().zone].join('|'), (v) => [
+    h('h2', null, 'Your aim'),
+    ...SKILLS.map((k) => { const l = game.level(k.id); return h('div.skill', null, h('div', null, h('strong', null, `${k.name} ${l}`), h('span', null, k.effect)), v.bar('b.bar', () => (s().xp[k.id] - skillXpAt(l)) / (skillXpAt(l + 1) - skillXpAt(l)))); }),
+    h('h2', null, 'Where your tin comes from'),
+    h('div.sources', null, ...game.sources().map((x) => h('div', null, h('span', null, x.name), h('strong', null, mult(x.x))))),
+    h('h2', null, 'Record book'),
+    h('div.sources', null, ...([
+      ['Accuracy', () => pct(s().stats.hits / Math.max(1, s().stats.shots), 1)], ['Targets hit', () => fmt(s().stats.hits)], ['Dead centres', () => fmt(s().stats.bulls)],
+      ['Time on moving targets', () => time(s().stats.trackSec)], ['Golden cans', () => fmt(s().stats.golden)], ['Best tin per second', () => fmt(s().stats.bestTps)], ['Tin ever', () => fmt(s().lifeTin)], ['Time played', () => time(s().stats.playSec)],
+    ] as [string, () => string][]).map(([n, f]) => h('div', null, h('span', null, n), v.text('strong', f)))),
+    COLLECTIBLES.length > 0 && h('div.head', null, h('h2', null, 'Finds'), h('span', null, `${game.collected()} of ${COLLECTIBLES.length}`)),
+    ...QUEST_DEFS.map((q) => {
+      const all = COLLECTIBLES.filter((c) => c.quest === q.id);
+      return all.length > 0 && h('div.finds', null, h('h3', null, q.name), ...all.map((c) => {
+        const n = s().found[c.id] ?? 0;
+        return h(`div.find.${c.rarity}${n ? '' : '.unknown'}`, null, h('strong', null, n ? c.name : 'Not found yet'), n > 1 && h('em', null, `x${n}`), h('span', null, n ? c.blurb : c.rarity[0].toUpperCase() + c.rarity.slice(1)));
+      }));
+    }),
+    h('div.head', null, h('h2', null, 'Achievements'), h('span', null, `${s().achievements.length} of ${ACHIEVEMENTS.length}, 1% each`)),
+    h('div.achs', null, ...ACHIEVEMENTS.map((a) => h(s().achievements.includes(a.id) ? 'div.ach.got' : 'div.ach', null, h('strong', null, a.name), h('span', null, a.text)))),
+  ]);
+
+  const views: Record<Tab, View> = { shop, drills, quests, shed, trip, almanac };
+  function show(t: Tab) {
+    tab = t; body.replaceChildren(views[t].el); body.scrollTop = 0;
+    TABS.forEach((x, i) => { tabBtns[i].setAttribute('aria-selected', String(x.id === t)); if (x.id === t) tabBtns[i].classList.remove('news'); });
+    views[t].update();
+  }
+
+  // ---------- Toasts and dialogs ----------
+  function toast(title: string, text: string, kind = '') {
+    const e = h(`div.toast${kind && '.' + kind}`, null, h('strong', null, title), h('span', null, text));
+    toasts.append(e);
+    while (toasts.children.length > 3) toasts.firstElementChild!.remove();
+    setTimeout(() => e.classList.add('out'), 3600); setTimeout(() => e.remove(), 4000);
+  }
+  type Btn = { label: string; main?: boolean; run?: () => void };
+  function modal(title: string, kids: (Node | string | false | null | undefined)[], btns: Btn[], cls = '') {
+    const back = document.activeElement as HTMLElement | null;
+    const close = () => { wrap.remove(); removeEventListener('keydown', key, true); back?.isConnected && back.focus({ preventScroll: true }); };
+    const els = btns.map((b) => h(b.main ? 'button.go' : 'button.quiet', { onclick: () => { close(); sfx.play('click'); b.run?.(); } }, b.label));
+    const box = h(`div.modal${cls && '.' + cls}`, { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' }, h('h1', null, title), ...kids, h('div.btns', null, ...els));
+    const wrap = h('div.shade', null, box);
+    const key = (e: KeyboardEvent) => {
+      if (!wrap.isConnected || modalHost.lastElementChild !== wrap) return;
+      if (e.key === 'Escape') { e.stopPropagation(); close(); btns.find((b) => !b.main)?.run?.(); }
+      if (e.key === 'Tab') {
+        const f = [...box.querySelectorAll<HTMLElement>('button,input,select,textarea')], i = f.indexOf(document.activeElement as HTMLElement);
+        if (f.length) { e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
+      }
+    };
+    addEventListener('keydown', key, true);
+    modalHost.append(wrap);
+    // Not the main button: a player still clicking or holding space should not dismiss a result by accident.
+    box.focus({ preventScroll: true });
+    return close;
+  }
+
+  function drillResult(d: DrillDef, r: DrillResult, p: DrillPayout) {
+    const up = p.rank > p.prevRank;
+    sfx.play(up ? 'rankUp' : 'drillEnd');
+    modal(d.name, [
+      h('div.score', null, h('strong', null, String(Math.round(r.score))), h('span', null, up ? `New rank: ${RANK_NAMES[p.rank]}` : p.best ? 'New best' : `${RANK_NAMES[p.rank]} run. Best is ${Math.round(p.prevBest)}`)),
+      rankDots(p.rank),
+      p.nextAt !== null && h('p', null, `${Math.max(1, Math.round(p.nextAt - r.score))} more for ${RANK_NAMES[p.rank + 1]}.`),
+      h('div.sources', null,
+        h('div', null, h('span', null, d.skill === 'tracking' && d.id === 'balloon' ? 'Time on target' : 'Accuracy'), h('strong', null, pct(r.accuracy, 1))),
+        h('div', null, h('span', null, 'Best streak'), h('strong', null, String(r.bestStreak))),
+        r.reactionMs !== null && h('div', null, h('span', null, 'Median time to hit'), h('strong', null, `${Math.round(r.reactionMs)} ms`)),
+        h('div', null, h('span', null, p.fresh < 0.98 ? `Pay, at ${pct(p.fresh)} freshness` : 'Pay'), h('strong', null, `+${fmt(p.tin)} tin`)),
+        up && h('div', null, h('span', null, 'All tin, for good'), h('strong', null, `+${(p.rank - p.prevRank) * 6}%`))),
+    ], [{ label: 'Run it again', run: () => act.startDrill(d) }, { label: 'Back to the yard', main: true }], up ? 'up' : '');
+  }
+  function questResult(id: QuestId, r: QuestResult, p: QuestPayout | null) {
+    const q = QUEST_DEFS.find((x) => x.id === id)!;
+    sfx.play(p && p.levelAfter > p.levelBefore ? 'rankUp' : 'drillEnd');
+    modal(q.name, [
+      h('div.score', null, h('strong', null, String(Math.round(r.score))), h('span', null, r.headline)),
+      h('div.sources', null, ...r.stats.map((x) => h('div', null, h('span', null, x.label), h('strong', null, x.value))),
+        p && h('div', null, h('span', null, RES_NAMES[p.res]), h('strong', null, `+${fmt(p.amount)}`)),
+        p && h('div', null, h('span', null, 'Tin'), h('strong', null, `+${fmt(p.tin)}`)),
+        p && p.levelAfter > p.levelBefore && h('div', null, h('span', null, 'Mastery'), h('strong', null, `Level ${p.levelAfter}`))),
+      ...(p?.newFinds ?? []).map((f) => { const c = COLLECTIBLES.find((x) => x.id === f)!; return h(`div.find.${c.rarity}`, null, h('strong', null, `New: ${c.name}`), h('span', null, c.blurb)); }),
+      !p && h('p', null, 'That was practice, so no loot. Use a ticket to keep what you find.'),
+    ], [{ label: 'Practise again', run: () => act.startQuest(id, true) }, { label: 'Back to the yard', main: true, run: () => p && p.amount > 0 && s().quests[id].plays <= 1 && show('shed') }]);
+  }
+  function away(r: AwayReport) {
+    if (r.tin < 1) return;
+    const res = Object.entries(r.res).filter(([, n]) => n! >= 1);
+    modal('While you were out', [
+      h('div.score', null, h('strong', null, `+${fmt(r.tin)}`), h('span', null, 'tin')),
+      h('p', null, `You were gone ${time(r.seconds)}. The helpers worked ${r.counted < r.seconds ? `the first ${time(r.counted)} of it` : 'the whole time'} at ${pct(game.awayRate())} pace.`),
+      res.length > 0 && h('div.sources', null, ...res.map(([k, n]) => h('div', null, h('span', null, RES_NAMES[k as Resource]), h('strong', null, `+${fmt(Math.floor(n!))}`)))),
+    ], [{ label: 'Good work, everyone', main: true }]);
+  }
+
+  // ---------- Settings ----------
+  function settings() {
+    const st = s().settings, changed = () => act.settingsChanged();
+    const slider = (id: string, label: string, min: number, max: number, step: number, get: () => number, set: (n: number) => void, show2: (n: number) => string) => {
+      const out = h('output', null, show2(get()));
+      return h('label.field', { for: id }, h('span', null, label), h('input', { id, type: 'range', min, max, step, value: get(), oninput: (e: Event) => { set(+(e.target as HTMLInputElement).value); out.textContent = show2(get()); changed(); } }), out);
+    };
+    const pick = <T extends string>(id: string, label: string, opts: [T, string][], get: () => T, set: (t: T) => void) => {
+      const bs = opts.map(([k, n]) => h('button', { id: `${id}-${k}`, 'aria-pressed': String(get() === k), onclick: () => { set(k); bs.forEach((b, i) => b.setAttribute('aria-pressed', String(opts[i][0] === k))); sfx.play('click'); changed(); } }, n));
+      return h('div.field', null, h('span', null, label), h('div.seg', { role: 'group', 'aria-label': label }, ...bs));
+    };
+    const code = h('textarea', { id: 'save-code', rows: '3', spellcheck: 'false', 'aria-label': 'Save code', placeholder: 'Paste a save code here' }) as HTMLTextAreaElement;
+    const note = h('p.note', { role: 'status' });
+    let sure = false;
+    const wipe = h('button.quiet.danger', { id: 'wipe', onclick: () => { if (!sure) { sure = true; wipe.textContent = 'Really erase everything?'; return; } act.wipe(); } }, 'Erase save');
+    modal('Settings', [
+      slider('set-vol', 'Volume', 0, 1, 0.05, () => st.master, (n) => { st.master = n; }, (n) => pct(n)),
+      pick('set-aim', 'Aiming', [['cursor', 'Cursor'], ['fps', 'First person']], () => st.aimMode, (m) => { st.aimMode = m; }),
+      h('p.note', null, 'First person locks your mouse and turns the camera, like a shooter. Click the yard to start, Esc to stop.'),
+      slider('set-sens', 'Sensitivity', 0.005, 0.2, 0.001, () => st.sensitivity, (n) => { st.sensitivity = n; }, (n) => n.toFixed(3)),
+      slider('set-fov', 'Field of view', 70, 110, 1, () => st.fov, (n) => { st.fov = n; }, (n) => `${n}°`),
+      pick('set-cross', 'Crosshair', [['cross', 'Cross'], ['dot', 'Dot'], ['circle', 'Circle']], () => st.crosshair.style, (c) => { st.crosshair.style = c; }),
+      slider('set-csize', 'Crosshair size', 3, 24, 1, () => st.crosshair.size, (n) => { st.crosshair.size = n; }, String),
+      h('label.field', { for: 'set-ccol' }, h('span', null, 'Crosshair colour'), h('input', { id: 'set-ccol', type: 'color', value: st.crosshair.color, oninput: (e: Event) => { st.crosshair.color = (e.target as HTMLInputElement).value; changed(); } })),
+      pick('set-q', 'Graphics', [['high', 'High'], ['low', 'Low']], () => st.quality, (q) => { st.quality = q; }),
+      pick('set-m', 'Motion', [['full', 'Full'], ['less', 'Reduced']], () => (st.reducedMotion ? 'less' : 'full'), (m) => { st.reducedMotion = m === 'less'; }),
+      pick<Settings['notation']>('set-n', 'Numbers', [['suffix', '1.23M'], ['scientific', '1.23e6']], () => st.notation, (n) => { st.notation = n; }),
+      h('h2', null, 'Your save'), code,
+      h('div.btns.left', null,
+        h('button.quiet', { id: 'export', onclick: () => { code.value = exportCode(s()); code.select(); navigator.clipboard?.writeText(code.value).then(() => { note.textContent = 'Copied. Keep it somewhere safe.'; }, () => { note.textContent = 'Here it is. Copy it from the box.'; }); } }, 'Copy save code'),
+        h('button.quiet', { id: 'import', onclick: () => { try { act.importSave(code.value); } catch { note.textContent = 'That is not a PLINK save code. Check that you copied all of it.'; } } }, 'Load code'), wipe),
+      note,
+    ], [{ label: 'Done', main: true }], 'settings');
+  }
+
+  // ---------- Quest frame ----------
+  function openQuest(id: QuestId, onLeave: () => void): HTMLElement {
+    const host = h('div.quest-host'), q = QUEST_DEFS.find((x) => x.id === id)!;
+    quest.replaceChildren(h('header', null, h('strong', null, q.name), h('button.quiet', { id: 'leave-quest', onclick: onLeave }, 'Leave')), host);
+    quest.hidden = false;
+    return host;
+  }
+  const closeQuest = () => { quest.hidden = true; quest.replaceChildren(); };
+
+  const news = (t: Tab) => { if (tab !== t) tabBtns[TABS.findIndex((x) => x.id === t)].classList.add('news'); };
+  const seen = new Set<string>(); let primed = false;
+  function unlocks() {
+    const check = (key: string, open: boolean, t: Tab, title: string, text: string) => {
+      if (!open || seen.has(key)) return;
+      seen.add(key);
+      if (primed) { news(t); toast(title, text, 'unlock'); sfx.play('unlock'); }
+    };
+    for (const d of DRILLS) check(d.id, game.drillOpen(d.id), 'drills', `New drill: ${d.name}`, d.blurb);
+    for (const q of QUEST_DEFS) check(q.id, game.questOpen(q.id), 'quests', `New side quest: ${q.name}`, q.blurb);
+    check('trip', game.ribbonGain() > 0, 'trip', 'A road trip is on', 'Your first blue ribbons are waiting.');
+    primed = true;
+  }
+
+  game.on((e: GameEvent) => {
+    if (e.t === 'achievement') { toast(e.name, e.text, 'medal'); sfx.play('unlock'); }
+    if (e.t === 'todo') { toast('Done', `${e.text}. ${e.reward}`, 'done'); sfx.play('unlock'); }
+    if (e.t === 'level') toast(`${SKILLS.find((k) => k.id === e.skill)!.name} ${e.level}`, SKILLS.find((k) => k.id === e.skill)!.effect);
+    if (e.t === 'milestone') toast(`${e.count} ${HELPER[e.id].plural.toLowerCase()}`, 'Their output doubled.');
+  });
+
+  function tick() { hud.update(); views[tab].update(); unlocks(); }
+  show('shop'); tick();
+  return {
+    range, tick, toast, drillResult, questResult, away, openQuest, closeQuest, show,
+    frame() { const t = fmt(Math.floor(s().tin)); if (tin.textContent !== t) tin.textContent = t; },
+    focus(on: boolean) { root.classList.toggle('focus', on); },
+    locked(on: boolean) { lockHint.hidden = !on; },
+    dialogOpen: () => modalHost.childElementCount > 0,
+    closeDialogs() { modalHost.replaceChildren(); },
+  };
+}
+export type App = ReturnType<typeof createApp>;

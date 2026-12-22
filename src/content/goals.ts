@@ -1,0 +1,66 @@
+import type { Game } from '../core/game';
+import { HELPERS } from './helpers';
+import { fmt } from '../core/format';
+import { QUEST_DEFS } from './meta';
+
+/** The to-do list on the fridge: the tutorial, then a guide to the next good thing. */
+export interface Todo { text: string; done(g: Game): boolean; at?(g: Game): [number, number]; tin?: number; tickets?: number }
+const own = (id: string, n: number) => ({ done: (g: Game) => g.owned(id) >= n, at: (g: Game): [number, number] => [g.owned(id), n] });
+const rank = (n: number) => ({ done: (g: Game) => g.rankPoints() >= n, at: (g: Game): [number, number] => [g.rankPoints(), n] });
+
+export const TODOS: Todo[] = [
+  { text: 'Shoot 10 cans off the fence', done: (g) => g.s.stats.hits >= 10, at: (g) => [g.s.stats.hits, 10], tin: 10 },
+  { text: 'Hire the kid next door', ...own('kid', 1), tin: 25 },
+  { text: 'Hire 5 kids', ...own('kid', 5), tin: 60 },
+  { text: 'Improve your slingshot 3 times', done: (g) => g.s.rig >= 3, at: (g) => [g.s.rig, 3], tin: 80 },
+  { text: 'Run your first drill: Six Pack', done: (g) => !!g.s.drills.sixpack, tin: 120 },
+  { text: 'Hire a garden gnome', ...own('gnome', 1), tin: 150 },
+  { text: 'Buy any upgrade', done: (g) => g.s.upgrades.length > 0, tin: 200 },
+  { text: 'Reach 4 rank points across your drills', ...rank(4), tin: 600 },
+  { text: 'Hire 10 gnomes for a doubled output', ...own('gnome', 10), tin: 1200 },
+  { text: 'Go fishing', done: (g) => g.s.quests.fishing.plays > 0, tickets: 1 },
+  { text: 'Build something in the Shed', done: (g) => Object.keys(g.s.shed).length > 0, tin: 4000 },
+  { text: 'Shoot a golden can', done: (g) => g.s.stats.golden > 0, tin: 6000 },
+  { text: 'Hire a tennis ball machine', ...own('tennis', 1), tin: 20000 },
+  { text: 'Clear the garden with the leaf blower', done: (g) => g.s.quests.leaves.plays > 0, tickets: 1 },
+  { text: 'Reach 8 rank points', ...rank(8), tin: 2e5 },
+  { text: 'Hire 10 scarecrows', ...own('scarecrow', 10), tin: 2e6 },
+  { text: 'Catch fireflies', done: (g) => g.s.quests.fireflies.plays > 0, tickets: 1 },
+  { text: 'Find 6 different collectibles', done: (g) => g.collected() >= 6, at: (g) => [g.collected(), 6], tin: 1e7 },
+  { text: 'Hire 10 grandmas', ...own('grandma', 10), tin: 3e7 },
+  { text: 'Throw some darts', done: (g) => g.s.quests.darts.plays > 0, tickets: 1 },
+  { text: 'Win Gold in any drill', done: (g) => Object.values(g.s.drills).some((d) => d!.rank >= 4), tin: 3e8 },
+  { text: 'Take your first road trip', done: (g) => g.s.prestiges >= 1, tickets: 2 },
+  { text: 'Buy a perk with your ribbons', done: (g) => Object.keys(g.s.perks).length > 0, tickets: 1 },
+  { text: 'Reach 14 rank points', ...rank(14), tickets: 2 },
+  { text: 'Take the show to the Old Quarry', done: (g) => g.s.ribbonsEver >= 40 && g.s.zone === 'quarry', tickets: 2 },
+  { text: 'Launch a backyard satellite', ...own('satellite', 1), tickets: 2 },
+  { text: 'Earn Deadeye in any drill', done: (g) => Object.values(g.s.drills).some((d) => d!.rank === 5), tickets: 3 },
+  { text: 'Plink on the Moon', done: (g) => g.s.zone === 'moon', tickets: 3 },
+];
+
+export interface Achievement { id: string; name: string; text: string; done(g: Game): boolean }
+const n = (id: string, name: string, text: string, done: (g: Game) => boolean): Achievement => ({ id, name, text, done });
+export const ACHIEVEMENTS: Achievement[] = [
+  ...([[100, 'Warming Up'], [1000, 'Tin Ear'], [5000, 'Fence Menace'], [25000, 'Scrap Magnate'], [100000, 'Extinction Event']] as const)
+    .map(([k, t]) => n(`hits${k}`, t, `Hit ${k.toLocaleString('en')} targets`, (g) => g.s.stats.hits >= k)),
+  ...([[50, 'On the Nose'], [500, 'Bully'], [5000, 'Centre of Attention']] as const)
+    .map(([k, t]) => n(`bulls${k}`, t, `Hit ${k.toLocaleString('en')} bullseyes dead centre`, (g) => g.s.stats.bulls >= k)),
+  ...([[60, 'Steady Now'], [1200, 'Glued'], [7200, 'Shadow']] as const)
+    .map(([k, t]) => n(`track${k}`, t, `Stay on moving targets for ${k / 60} minutes in total`, (g) => g.s.stats.trackSec >= k)),
+  ...([[1, 'Glint'], [25, 'Gold Fever'], [200, 'Midas Trigger']] as const)
+    .map(([k, t]) => n(`gold${k}`, t, `Shoot ${k} golden ${k === 1 ? 'can' : 'cans'}`, (g) => g.s.stats.golden >= k)),
+  ...([[1e4, 'Pocket Change'], [1e6, 'Tin Millionaire'], [1e9, 'Tin Billionaire'], [1e12, 'Tin Tycoon'], [1e15, 'Tin Pan Galaxy'], [1e18, 'Heat Death by Can']] as const)
+    .map(([k, t]) => n(`tin${k}`, t, `Earn ${fmt(k)} tin in total`, (g) => g.s.lifeTin >= k)),
+  ...HELPERS.map((h) => n(`fifty-${h.id}`, `${h.name}: Fifty`, `Have 50 ${h.plural.toLowerCase()}`, (g) => g.owned(h.id) >= 50)),
+  ...([[3, 'Bronze Age'], [10, 'Marksman'], [20, 'Sharpshooter'], [30, 'Perfect Ten, Three Times']] as const)
+    .map(([k, t]) => n(`rank${k}`, t, `Reach ${k} rank points`, (g) => g.rankPoints() >= k)),
+  n('react', 'Before You Knew It', 'React in under 220 ms, on median, in Quick Draw', (g) => (g.s.drills.quickdraw?.bestReaction ?? 9999) < 220),
+  n('flow', 'In the Zone', 'Fill the Flow meter', (g) => g.s.flow >= 0.995),
+  ...QUEST_DEFS.map((q) => n(`q-${q.id}`, `${q.name}: Regular`, `Reach mastery 10 in ${q.name}`, (g) => g.mastery(q.id) >= 10)),
+  ...QUEST_DEFS.map((q) => n(`q90-${q.id}`, `${q.name}: Show-off`, `Score 90 in ${q.name}`, (g) => g.s.quests[q.id].best >= 90)),
+  ...([[5, 'Shoebox'], [15, 'Display Cabinet'], [30, 'Small Museum']] as const)
+    .map(([k, t]) => n(`found${k}`, t, `Find ${k} different collectibles`, (g) => g.collected() >= k)),
+  ...([[1, 'On the Road'], [5, 'Regulars at the Services'], [20, 'No Fixed Address']] as const)
+    .map(([k, t]) => n(`trip${k}`, t, `Take ${k} road ${k === 1 ? 'trip' : 'trips'}`, (g) => g.s.prestiges >= k)),
+];
