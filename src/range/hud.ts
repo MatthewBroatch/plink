@@ -1,0 +1,127 @@
+import * as THREE from 'three';
+import type { DrillDef, Settings } from '../core/types';
+import { RANK_NAMES } from '../core/types';
+
+const CSS = `
+.rg-root{position:absolute;inset:0;overflow:hidden;pointer-events:none;font-family:'Figtree Variable',Figtree,system-ui,sans-serif;color:#fbfaf3;user-select:none;-webkit-user-select:none}
+.rg-root canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:auto;touch-action:none;outline:none}
+.rg-num{font-family:'Bowlby One','Arial Black',sans-serif;font-weight:400;font-variant-numeric:tabular-nums}
+.rg-x{position:absolute;left:0;top:0;width:0;height:0;will-change:transform}
+.rg-x svg{position:absolute;left:-60px;top:-60px;width:120px;height:120px;overflow:visible}
+.rg-hm{opacity:0}
+.rg-f{position:absolute;left:0;top:0;white-space:nowrap;will-change:transform,opacity;font-size:20px;color:#fbfaf3;text-shadow:0 2px 0 #12295f,0 0 3px #12295f,1px 0 0 #12295f,-1px 0 0 #12295f;visibility:hidden}
+.rg-f.crit{color:#f7b92b;font-size:28px}.rg-f.bad{color:#ffb3a6;font-size:16px}.rg-f.gold{color:#f7b92b;font-size:38px}.rg-f.sub{font-size:20px}
+.rg-hud{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#1b3f8f;border-radius:10px;padding:8px 14px 9px;box-shadow:0 3px 0 #12295f,0 6px 14px rgba(18,41,95,.28);display:none;width:min(430px,calc(100% - 24px));box-sizing:border-box}
+.rg-hud:before{content:'';position:absolute;inset:3px;border:1.5px solid #fbfaf3;border-radius:7px;pointer-events:none}
+.rg-row{display:grid;grid-template-columns:1fr 1.5fr 1fr 1fr auto;align-items:center;gap:8px}
+.rg-c{text-align:center;line-height:1.05}.rg-c b{display:block;font-size:19px}.rg-c.big b{font-size:26px;color:#f7b92b}.rg-c span{font-size:12px;font-weight:600;opacity:.85}
+.rg-low b{color:#ff9b8b}
+.rg-stop{pointer-events:auto;font:600 13px 'Figtree Variable',Figtree,system-ui,sans-serif;color:#fbfaf3;background:#e23d28;border:0;border-radius:6px;padding:8px 10px;min-height:32px;cursor:pointer;box-shadow:0 2px 0 #9c2415}
+.rg-stop:focus-visible{outline:2px solid #fbfaf3;outline-offset:2px}
+.rg-bar{position:relative;height:7px;border-radius:4px;background:#12295f;margin:7px 4px 0;overflow:hidden}
+.rg-bar i{position:absolute;inset:0;background:#f7b92b;transform-origin:0 50%;transform:scaleX(0)}
+.rg-next{display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin:4px 4px 0}
+.rg-big{position:absolute;left:0;right:0;top:40%;transform:translateY(-50%);text-align:center;font-size:clamp(64px,17vmin,150px);line-height:1;text-shadow:0 5px 0 #12295f,0 0 6px #12295f;display:none}
+.rg-big small{display:block;font-family:'Figtree Variable',Figtree,system-ui,sans-serif;font-weight:700;font-size:18px;margin-top:14px;text-shadow:0 1px 0 #12295f,0 0 5px #12295f;padding:0 20px}
+.rg-note{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:#fbfaf3;color:#12295f;font-weight:600;font-size:14px;border-radius:8px;padding:9px 14px;box-shadow:0 3px 0 rgba(18,41,95,.35);max-width:calc(100% - 32px);box-sizing:border-box;text-align:center;display:none}
+.rg-hold{position:absolute;width:56px;height:56px;left:-28px;top:-28px;overflow:visible}
+@media (max-width:520px){.rg-row{gap:4px}.rg-c b{font-size:16px}.rg-c.big b{font-size:21px}.rg-hud{padding:8px 10px}}
+`;
+const el = (cls: string, parent: HTMLElement, html = ''): HTMLDivElement => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; parent.append(d); return d; };
+
+export type FloatStyle = '' | 'crit' | 'bad' | 'gold' | 'sub';
+interface Float { el: HTMLDivElement; p: THREE.Vector3; t: number; dur: number; dy: number; on: boolean; w: number }
+
+/** All the DOM on top of the canvas: crosshair, hitmarker, floating rewards, drill plate, countdown, notices. */
+export class Hud {
+  readonly root: HTMLDivElement;
+  private x: HTMLDivElement; private xg!: SVGGElement; private hm!: SVGGElement; private ring!: SVGCircleElement;
+  private plate: HTMLDivElement; private big: HTMLDivElement; private note: HTMLDivElement; private bar: HTMLElement; private nextL: HTMLElement; private nextR: HTMLElement;
+  private cells: Record<'time' | 'score' | 'acc' | 'streak', HTMLElement>; private streakLabel: HTMLElement; private timeCell: HTMLElement;
+  private floats: Float[] = []; private fi = 0; private v = new THREE.Vector3(); private last = new Map<HTMLElement, string>();
+  private hmAnim: Animation | null = null; private kickAnim: Animation | null = null; private bigAnim: Animation | null = null; private noteT = 0; private ringV = -1;
+
+  constructor(host: HTMLElement, canvas: HTMLCanvasElement, onStop: () => void) {
+    this.root = el('rg-root', host);
+    const st = document.createElement('style'); st.textContent = CSS; this.root.append(st, canvas);
+    const layer = el('', this.root);
+    for (let i = 0; i < 18; i++) { const e = el('rg-f rg-num', layer); this.floats.push({ el: e, p: new THREE.Vector3(), t: 0, dur: 0.8, dy: 0, on: false, w: 0 }); }
+    this.x = el('rg-x', this.root);
+    this.plate = el('rg-hud', this.root, `<div class="rg-row"><div class="rg-c rg-t"><b class="rg-num"></b><span>seconds</span></div><div class="rg-c big"><b class="rg-num"></b><span>score</span></div><div class="rg-c"><b class="rg-num"></b><span>accuracy</span></div><div class="rg-c"><b class="rg-num"></b><span class="rg-sl">streak</span></div><button class="rg-stop" type="button">Stop</button></div><div class="rg-bar"><i></i></div><div class="rg-next"><span></span><span></span></div>`);
+    const b = this.plate.querySelectorAll<HTMLElement>('b'), n = this.plate.querySelectorAll<HTMLElement>('.rg-next span');
+    this.cells = { time: b[0]!, score: b[1]!, acc: b[2]!, streak: b[3]! };
+    this.timeCell = this.plate.querySelector<HTMLElement>('.rg-t')!; this.streakLabel = this.plate.querySelector<HTMLElement>('.rg-sl')!; this.bar = this.plate.querySelector<HTMLElement>('i')!; this.nextL = n[0]!; this.nextR = n[1]!;
+    this.plate.querySelector('button')!.addEventListener('click', onStop);
+    this.big = el('rg-big rg-num', this.root); this.note = el('rg-note', this.root); this.note.setAttribute('role', 'status');
+  }
+  private text(e: HTMLElement, s: string): void { if (this.last.get(e) !== s) { this.last.set(e, s); e.textContent = s; } }
+
+  // ---------- Crosshair ----------
+  crosshair(c: Settings['crosshair']): void {
+    const s = c.size, g = c.gap, col = /^[#\w(),.%\s-]+$/.test(c.color) ? c.color : '#fff';
+    const lines = (a: number, b: number): string => `M0 ${-a}V${-b}M0 ${a}V${b}M${-a} 0H${-b}M${a} 0H${b}`;
+    const diag = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => `M${x! * 9} ${y! * 9}L${x! * 17} ${y! * 17}`).join('');
+    const shape = c.style === 'dot' ? `<circle r="${Math.max(1.5, s * 0.35)}" fill="${col}" stroke="#10204a" stroke-width="1.5"/>`
+      : c.style === 'circle' ? `<circle r="${s + g}" fill="none" stroke="#10204a" stroke-width="4"/><circle r="${s + g}" fill="none" stroke="${col}" stroke-width="2"/><circle r="1.6" fill="${col}" stroke="#10204a" stroke-width="1"/>`
+      : `<path d="${lines(g, g + s)}" stroke="#10204a" stroke-width="5" stroke-linecap="round"/><path d="${lines(g, g + s)}" stroke="${col}" stroke-width="2.4" stroke-linecap="round"/><circle r="1.5" fill="${col}" stroke="#10204a" stroke-width="1"/>`;
+    this.x.innerHTML = `<svg viewBox="-60 -60 120 120" fill="none"><g class="rg-kick">${shape}</g><g class="rg-hm"><path d="${diag}" stroke="#10204a" stroke-width="6" stroke-linecap="round"/><path class="rg-hc" d="${diag}" stroke="#fff" stroke-width="3" stroke-linecap="round"/></g><circle class="rg-ring" r="26" stroke="#f7b92b" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90)" opacity="0"/></svg>`;
+    this.xg = this.x.querySelector('.rg-kick')!; this.hm = this.x.querySelector('.rg-hm')!; this.ring = this.x.querySelector('.rg-ring')!; this.ringV = -1;
+  }
+  at(x: number, y: number): void { this.x.style.transform = `translate3d(${x}px,${y}px,0)`; }
+  showCross(on: boolean): void { this.x.style.visibility = on ? 'visible' : 'hidden'; }
+  kick(): void { this.kickAnim?.cancel(); this.kickAnim = this.xg.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 110, easing: 'ease-out' }); }
+  hitmark(strong: boolean): void {
+    this.hm.querySelector('.rg-hc')!.setAttribute('stroke', strong ? '#f7b92b' : '#fff');
+    this.hmAnim?.cancel();
+    this.hmAnim = this.hm.animate([{ opacity: 1, transform: `scale(${strong ? 1.45 : 1.15})` }, { opacity: 1, transform: 'scale(1)', offset: 0.35 }, { opacity: 0, transform: 'scale(.9)' }], { duration: strong ? 260 : 190, easing: 'ease-out' });
+  }
+  /** Fill of the ring round the crosshair while holding a balloon. 0 hides it. */
+  hold(v: number): void {
+    const k = Math.round(v * 100);
+    if (k === this.ringV) return;
+    this.ringV = k; this.ring.setAttribute('opacity', k ? '1' : '0'); this.ring.setAttribute('stroke-dasharray', `${k} 100`);
+  }
+
+  // ---------- Floating numbers ----------
+  float(p: THREE.Vector3, text: string, style: FloatStyle = '', dur = 0.8, dy = 0): void {
+    const f = this.floats[this.fi]!; this.fi = (this.fi + 1) % this.floats.length;
+    f.p.copy(p); f.t = 0; f.dur = dur; f.dy = dy; f.on = true;
+    f.el.className = `rg-f rg-num ${style}`; f.el.textContent = text; f.w = f.el.offsetWidth; f.el.style.visibility = 'visible';
+  }
+  update(dt: number, cam: THREE.PerspectiveCamera, w: number, h: number, calm: boolean): void {
+    for (const f of this.floats) {
+      if (!f.on) continue;
+      f.t += dt / f.dur;
+      const v = this.v.copy(f.p).project(cam);
+      if (f.t >= 1 || v.z > 1) { f.on = false; f.el.style.visibility = 'hidden'; continue; }
+      const pop = calm ? 1 : f.t < 0.12 ? 0.6 + f.t * 4.6 : Math.max(1, 1.15 - (f.t - 0.12));
+      const x = Math.max(f.w / 2 + 6, Math.min(w - f.w / 2 - 6, (v.x * 0.5 + 0.5) * w)), y = Math.max(34, (0.5 - v.y * 0.5) * h - 30 + f.dy - (calm ? 0 : (1 - (1 - f.t) ** 2) * 42));
+      f.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%) scale(${pop.toFixed(3)})`;
+      f.el.style.opacity = f.t > 0.6 ? ((1 - f.t) / 0.4).toFixed(2) : '1';
+    }
+    if (this.noteT > 0 && (this.noteT -= dt) <= 0) this.note.style.display = 'none';
+  }
+
+  // ---------- Drill plate ----------
+  drill(d: { def: DrillDef; left: number; score: number; acc: number | null; streak: string; streakLabel: string } | null): void {
+    this.plate.style.display = d ? 'block' : 'none';
+    if (!d) return;
+    this.text(this.cells.time, d.left >= 10 ? String(Math.ceil(d.left)) : Math.max(0, d.left).toFixed(1));
+    this.timeCell.classList.toggle('rg-low', d.left < 5);
+    this.text(this.cells.score, d.score.toLocaleString('en-US')); this.text(this.cells.acc, d.acc === null ? '–' : `${Math.round(d.acc * 100)}%`);
+    this.text(this.cells.streak, d.streak); this.text(this.streakLabel, d.streakLabel);
+    const th = d.def.thresholds, r = th.filter((t) => d.score >= t).length, lo = r ? th[r - 1]! : 0, hi = th[r];
+    this.bar.style.transform = `scaleX(${hi === undefined ? 1 : ((d.score - lo) / (hi - lo)).toFixed(3)})`;
+    this.text(this.nextL, `${d.def.name}: ${RANK_NAMES[r as 0]}`); this.text(this.nextR, hi === undefined ? 'Top rank' : `${RANK_NAMES[(r + 1) as 1]} at ${hi.toLocaleString('en-US')}`);
+  }
+  banner(text: string | null, sub = '', calm = false): void {
+    this.big.style.display = text === null ? 'none' : 'block';
+    if (text === null) return;
+    this.big.textContent = text;
+    if (sub) { const s = document.createElement('small'); s.textContent = sub; this.big.append(s); }
+    this.bigAnim?.cancel();
+    if (!calm) this.bigAnim = this.big.animate([{ transform: 'translateY(-50%) scale(1.5)', opacity: 0.2 }, { transform: 'translateY(-50%) scale(1)', opacity: 1 }], { duration: 170, easing: 'cubic-bezier(.2,1.4,.5,1)' });
+  }
+  notice(text: string | null, seconds = 4): void { this.note.style.display = text ? 'block' : 'none'; this.note.textContent = text ?? ''; this.noteT = text ? seconds : 0; }
+  dispose(): void { this.root.remove(); }
+}

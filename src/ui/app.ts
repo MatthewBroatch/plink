@@ -39,7 +39,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   const hud = new View('div.hud', () => s().buffs.map((b) => b.id).join() + s().todo, (v) => {
     const todo = TODOS[s().todo];
     return [
-      h('div.counter', null, svg(TIN), h('div', null, tin, v.text('span.rate', () => `${fmt(game.tps())} tin per second`))),
+      h('div.counter', null, svg(TIN), h('div', null, tin, v.text('span.rate', () => `${fmt(game.tps())} per second`))),
       h('div.flow', { title: 'Flow multiplies all tin. Keep hitting things to fill it.' },
         h('span', null, 'Flow'), v.bar('b.bar', () => s().flow), v.text('strong', () => mult(Math.round(game.flowMult() * 100) / 100))),
       ...s().buffs.map((b) => h('div.buff', null, h('span', null, `${b.name} ${mult(b.mult)}`), v.bar('b.bar', () => { const x = s().buffs.find((y) => y.id === b.id); return x ? x.left / x.total : 0; }))),
@@ -70,7 +70,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     const next = HELPERS.find((_, i) => !game.helperVisible(i));
     return [
       lit(v, h('div.row.rig', null, svg(RIG_ICON, 'pic'),
-        h('div.info', null, h('strong', null, 'Your slingshot'), v.text('span', () => `Level ${s().rig}. A hit pays about ${fmt(game.shotValue())}`)),
+        h('div.info', null, h('strong', null, 'Your popgun'), v.text('span', () => `Level ${s().rig}. A hit pays about ${fmt(game.shotValue())}`)),
         price(v, () => fmt(game.rigCost()), () => s().tin >= game.rigCost(), () => buy(game.buyRig()), 'buy-rig', 'Improve')), () => s().tin >= game.rigCost()),
       ups.length > 0 && h('h2', null, 'Upgrades'),
       ups.length > 0 && h('div.ups', null, ...ups.map((u) => lit(v, h('button.up', { id: `up-${u.id}`, onclick: () => buy(game.buyUpgrade(u.id)) },
@@ -179,7 +179,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     const g = game.ribbonGain();
     if (g < 1) { sfx.play('deny'); return; }
     modal('Pack up and go?', [
-      h('p', null, `You will win ${fmt(g)} blue ${g === 1 ? 'ribbon' : 'ribbons'}. Your tin, helpers, upgrades and slingshot stay behind.`),
+      h('p', null, `You will win ${fmt(g)} blue ${g === 1 ? 'ribbon' : 'ribbons'}. Your tin, helpers, upgrades and popgun stay behind.`),
       s().prestiges === 0 && h('p', null, 'The first trip is the big one: everything after it goes faster.'),
     ], [{ label: 'Stay a while' }, { label: `Go, for ${fmt(g)} ${g === 1 ? 'ribbon' : 'ribbons'}`, main: true, run: () => { game.prestige(); sfx.play('ribbon'); show('trip'); } }]);
   }

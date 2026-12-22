@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Range harness</title>
+<style>
+html,body{margin:0;height:100%;font:14px 'Figtree Variable',system-ui,sans-serif;background:#12295f;color:#fbfaf3}
+body{display:grid;grid-template-rows:minmax(0,1fr) auto}
+#host{position:relative;min-width:0;min-height:0}
+#bar{padding:6px 8px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+#bar button,#bar select{font:600 12px inherit;font-family:inherit;padding:4px 8px;border:0;border-radius:5px;background:#2d59bd;color:#fff;cursor:pointer}
+#bar b{margin-left:8px}#log{flex-basis:100%;font-size:12px;height:16px;overflow:hidden;white-space:nowrap}
+</style>
+</head>
+<body><div id="host"></div><div id="bar"></div><script type="module" src="./dev.ts"></script></body>
+</html>

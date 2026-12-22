@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quest harness</title>
+<style>
+  html,body{margin:0;height:100%;background:#12295f;font:14px "Figtree Variable",sans-serif;color:#fbfaf3}
+  body{display:flex;flex-direction:column} #bar{display:flex;flex-wrap:wrap;gap:6px;padding:6px;align-items:center} body.bare #bar,body.bare #out{display:none}
+  button,select{font:inherit;padding:4px 10px} #stage{position:relative;flex:1;min-height:0;background:#000} #out{padding:4px 8px;font:12px monospace;white-space:pre-wrap;max-height:90px;overflow:auto}
+</style></head>
+<body><div id="bar"></div><div id="stage"></div><div id="out">No result yet.</div><script type="module" src="./dev.ts"></script></body></html>

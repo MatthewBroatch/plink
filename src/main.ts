@@ -65,7 +65,7 @@ function boot(handed: unknown) {
   const api: RangeApi = {
     settings: () => game.s.settings, sfx, zone: () => game.s.zone, helpers: () => game.s.helpers, flow: () => game.s.flow,
     hit: (r) => game.hit(r), miss: () => game.miss(), track: (dt, on) => game.track(dt, on),
-    golden() { const g = game.golden(); app.toast(g.title, g.text, 'gold'); sfx.play('golden'); return g; },
+    golden() { return game.golden(); },
     drillFinished(r) { const d = drill!; drill = null; app.focus(false); app.drillResult(d, r, game.finishDrill(r)); save(); },
     drillAborted() { drill = null; app.focus(false); },
     pointerLockChanged: (l) => app.locked(l),
@@ -76,7 +76,7 @@ function boot(handed: unknown) {
     if (document.pointerLockElement) document.exitPointerLock();
     range.setPaused(true);
     const end = () => { quest?.dispose(); quest = null; app.closeQuest(); sfx.loop('blower', 0); sfx.loop('reel', 0); range.setPaused(false); };
-    const host = app.openQuest(id, end);
+    const host = app.openQuest(id, () => { if (!practice) game.s.tickets++; end(); }); // leaving early gives the ticket back
     quest = QUESTS[id].mount(host, {
       settings: () => game.s.settings, sfx, mastery: game.mastery(id), practice,
       finish(r) { end(); app.questResult(id, r, practice ? null : game.finishQuest(id, r)); save(); },
