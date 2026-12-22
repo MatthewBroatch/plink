@@ -95,6 +95,8 @@ export class Game {
   /** Flat pay of one average hit, before Flow. */
   rigValue(level = this.s.rig) { return (1 + level) * 2 ** Math.floor(level / 10); }
   shotValue() { const m = this.mods(); return (this.rigValue() * m.all + m.shotPct * this.baseTps()) * m.shot * this.flowMult() * this.buff('frenzy') * this.buff('hands'); }
+  /** A shot's pay with no Flow and no golden-can boosts. */
+  private plainShot() { return this.shotValue() / this.flowMult() / this.buff('frenzy') / this.buff('hands'); }
   rigCost() { return Math.ceil(12 * 1.25 ** this.s.rig); }
 
   helperCost(id: string, n = 1) {
@@ -105,6 +107,7 @@ export class Game {
     const c = HELPER[id].cost * this.mods().cost * GROWTH ** this.owned(id);
     let n = Math.floor(Math.log(this.s.tin * (GROWTH - 1) / c + 1) / Math.log(GROWTH));
     while (n > 0 && this.helperCost(id, n) > this.s.tin) n--;
+    while (Number.isFinite(n) && this.helperCost(id, n + 1) <= this.s.tin) n++;
     return Math.max(0, n);
   }
   nextMilestone(id: string) { return MILESTONES.find((m) => m > this.owned(id)) ?? null; }
@@ -123,8 +126,8 @@ export class Game {
   }
   perkCost(id: string) { const d = PERKS.find((x) => x.id === id)!; return Math.ceil(d.cost * d.growth ** this.perk(id)); }
   /** Ribbons a road trip would give now. */
-  ribbonGain() { return Math.floor((this.s.runTin / TUNE.ribbonAt) ** TUNE.ribbonPow * 3); }
-  ribbonNextAt() { return TUNE.ribbonAt * ((this.ribbonGain() + 1) / 3) ** (1 / TUNE.ribbonPow); }
+  ribbonGain() { const n = Math.floor((this.s.runTin / TUNE.ribbonAt) ** TUNE.ribbonPow * 3); return n >= TUNE.ribbonMin ? n : 0; }
+  ribbonNextAt() { return TUNE.ribbonAt * (Math.max(TUNE.ribbonMin, this.ribbonGain() + 1) / 3) ** (1 / TUNE.ribbonPow); }
   awayCap() { return (TUNE.awayHours + this.shed('patch') + 3 * this.perk('owl')) * 3600; }
   awayRate() { return Math.min(1, TUNE.awayRate + 0.05 * this.shed('nightshift') + 0.003 * this.level('tracking')); }
   /** Resource per hour earned without playing. Starts at mastery 5. */
@@ -219,7 +222,7 @@ export class Game {
     return { tin, crit, text: '+' + fmt(tin) };
   }
   hit(r: HitReport): HitReward {
-    const q = Math.max(0, Math.min(1, r.quality)), st = this.s.stats;
+    const q = Math.max(0, Math.min(1, r.quality || 0)), st = this.s.stats;
     st.shots++; st.hits++;
     if (r.kind === 'precision' && q >= 0.85) st.bulls++;
     this.sinceHit = 0;
@@ -259,16 +262,17 @@ export class Game {
 
   finishDrill(r: DrillResult): DrillPayout {
     const s = this.s, def = DRILLS.find((d) => d.id === r.id)!;
-    const rank = def.thresholds.filter((t) => r.score >= t).length as Rank;
+    const score = Number.isFinite(r.score) ? r.score : 0;
+    const rank = def.thresholds.filter((t) => score >= t).length as Rank;
     const d = (s.drills[r.id] ??= { best: 0, rank: 0, plays: 0, fresh: 1, history: [], bestReaction: null });
     const out: DrillPayout = {
-      tin: Math.max(this.baseTps() * (TUNE.drillSec + TUNE.drillRankSec * rank), this.shotValue() / this.flowMult() * (10 + 12 * rank)) * d.fresh * (1 + 0.3 * this.perk('practice')),
-      rank, prevRank: d.rank, best: r.score > d.best, prevBest: d.best, fresh: d.fresh, nextAt: (def.thresholds as number[])[rank] ?? null,
+      tin: Math.max(this.baseTps() * (TUNE.drillSec + TUNE.drillRankSec * rank), this.plainShot() * (10 + 12 * rank)) * d.fresh * (1 + 0.3 * this.perk('practice')),
+      rank, prevRank: d.rank, best: score > d.best, prevBest: d.best, fresh: d.fresh, nextAt: (def.thresholds as number[])[rank] ?? null,
     };
     this.earn(out.tin);
     d.plays++; d.fresh *= TUNE.freshHit;
-    d.best = Math.max(d.best, r.score); d.rank = Math.max(d.rank, rank) as Rank;
-    d.history.push(Math.round(r.score)); if (d.history.length > 30) d.history.shift();
+    d.best = Math.max(d.best, score); d.rank = Math.max(d.rank, rank) as Rank;
+    d.history.push(Math.round(score)); if (d.history.length > 30) d.history.shift();
     if (r.reactionMs !== null && r.hits >= 5) d.bestReaction = Math.min(d.bestReaction ?? Infinity, Math.round(r.reactionMs));
     this.dirty();
     return out;
@@ -283,9 +287,9 @@ export class Game {
   }
   finishQuest(id: QuestId, r: QuestResult): QuestPayout {
     const s = this.s, def = QUEST_DEFS.find((q) => q.id === id)!, q = s.quests[id];
-    const score = Math.max(0, Math.min(100, r.score)), before = this.mastery(id);
+    const score = Math.max(0, Math.min(100, r.score || 0)), before = this.mastery(id);
     const out: QuestPayout = {
-      tin: Math.max(this.baseTps() * TUNE.questSec, this.shotValue() / this.flowMult() * 60) * score / 100,
+      tin: Math.max(this.baseTps() * TUNE.questSec, this.plainShot() * 60) * score / 100,
       res: def.res, amount: Math.round((4 + score * 0.25) * (1 + 0.08 * (before - 1))),
       xp: Math.round(score), levelBefore: before, levelAfter: before, newFinds: [],
     };
@@ -306,7 +310,7 @@ export class Game {
   // ---------- Buying ----------
   buyHelper(id: string, n: number): boolean {
     const c = this.helperCost(id, n), before = this.owned(id);
-    if (n < 1 || c > this.s.tin) return false;
+    if (!Number.isInteger(n) || n < 1 || c > this.s.tin) return false;
     this.s.tin -= c; this.s.helpers[id] = before + n; this.dirty();
     const m = MILESTONES.filter((k) => k > before && k <= before + n).pop();
     if (m) this.emit({ t: 'milestone', id, count: m });

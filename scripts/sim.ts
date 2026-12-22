@@ -1,84 +1,80 @@
 /**
- * Plays the real rules with a scripted player, fast. `npm run sim`
- * Profiles differ in how often they shoot, how well, and how often they run drills and quests.
+ * Plays the real rules with simulated people, in parallel, and reports the median over seeds.
+ *   npm run sim                     all profiles, 5 seeds, 16 h
+ *   npm run sim -- --hours 100      the long curve
+ *   npm run sim -- --profile casual --seeds 9 --trips
  */
-import { Game } from '../src/core/game';
-import { newState } from '../src/core/state';
-import { fmt, time } from '../src/core/format';
-import { HELPERS } from '../src/content/helpers';
-import { DRILLS } from '../src/content/drills';
-import { PERKS, QUEST_DEFS, SHED } from '../src/content/meta';
-import type { DrillId, Rank } from '../src/core/types';
+import { spawn } from 'node:child_process';
+import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { PROFILES, SOURCES, simulate, type Result } from './player';
+import { time } from '../src/core/format';
 
-export interface Profile { name: string; /** share of time shooting */ active: number; hps: number; quality: number; rank: number; quest: number }
-export const PROFILES: Profile[] = [
-  { name: 'idler', active: 0.05, hps: 1.0, quality: 0.5, rank: 1, quest: 40 },
-  { name: 'casual', active: 0.35, hps: 1.2, quality: 0.6, rank: 2, quest: 55 },
-  { name: 'sharp', active: 0.75, hps: 1.9, quality: 0.8, rank: 4, quest: 85 },
-];
-export function rngFrom(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const arg = (name: string, d: string) => { const i = process.argv.indexOf('--' + name); return i > 0 ? process.argv[i + 1]! : d; };
+const self = fileURLToPath(import.meta.url);
 
-/** Buy whatever pays for itself soonest, like a sensible player. */
-function shop(g: Game, p: Profile) {
-  for (let k = 0; k < 40; k++) {
-    let act: (() => void) | null = null, best = Infinity;
-    const tps = g.baseTps(), shots = p.active * p.hps;
-    HELPERS.forEach((h, i) => {
-      if (!g.helperVisible(i)) return;
-      const c = g.helperCost(h.id), jump = g.nextMilestone(h.id) === g.owned(h.id) + 1 ? g.owned(h.id) * g.helperRate(h.id) : 0;
-      const pay = c / (g.helperRate(h.id) + jump);
-      if (pay < best) { best = pay; act = () => g.buyHelper(h.id, 1); }
-    });
-    const rc = g.rigCost(), gain = (g.rigValue(g.s.rig + 1) - g.rigValue()) * g.mods().all * g.mods().shot * shots;
-    if (gain > 0 && rc / gain < best) { best = rc / gain; act = () => g.buyRig(); }
-    for (const u of g.openUpgrades()) {
-      const v = u.fx.t === 'helper' ? g.owned(u.fx.id) * g.helperRate(u.fx.id) * (u.fx.x - 1) : u.fx.t === 'all' ? tps * (u.fx.x - 1) : tps * 0.1 * p.active;
-      if (u.cost / v < best) { best = u.cost / v; act = () => g.buyUpgrade(u.id); }
-    }
-    const before = g.s.tin; (act as (() => void) | null)?.();
-    if (g.s.tin === before) return;
-  }
+function child(profile: string, hours: number, seed: number): Promise<Result> {
+  return new Promise((done, fail) => {
+    const c = spawn(process.execPath, ['--import', 'tsx', self, '--one', profile, '--hours', String(hours), '--seed', String(seed)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let text = '';
+    c.stdout.on('data', (d) => (text += d));
+    c.on('close', (code) => (code ? fail(new Error(`${profile} seed ${seed} failed`)) : done(JSON.parse(text))));
+  });
 }
 
-export function run(p: Profile, hours: number, seed = 1, log = false) {
-  const rng = rngFrom(seed), g = new Game(newState(0), rng), marks: [string, number][] = [];
-  const mark = (n: string, t: number) => { if (!marks.some((m) => m[0] === n)) marks.push([n, t]); };
-  let golden = false, drillAt = 90, lastBuy = 0, gap = 0, gapAt = 0;
-  g.on((e) => { if (e.t === 'golden') golden = true; if (e.t === 'helpers') { const now = g.s.stats.playSec; if (now - lastBuy > gap && now < 5400) { gap = now - lastBuy; gapAt = lastBuy; } lastBuy = now; } });
-  const end = hours * 3600; let acc = 0;
-  for (let t = 0; t < end; t++) {
-    g.tick(1);
-    const on = (t % 120) < 120 * p.active || t < 60;
-    if (on) for (acc += p.hps; acc >= 1; acc--) g.hit({ kind: (['speed', 'precision', 'tracking'] as const)[t % 3], quality: p.quality });
-    if (golden) { golden = false; if (rng() < 0.3 + p.active * 0.8) g.golden(); }
-    if (t >= drillAt) {
-      const d = DRILLS.filter((x) => g.drillOpen(x.id)).sort((a, b) => (g.s.drills[b.id]?.fresh ?? 1) - (g.s.drills[a.id]?.fresh ?? 1))[0];
-      if (d) {
-        const plays = g.s.drills[d.id]?.plays ?? 0, r = Math.min(p.rank, 1 + Math.floor(plays / 2)) as Rank;
-        g.finishDrill({ id: d.id as DrillId, score: r ? d.thresholds[r - 1] : 0, accuracy: 0.8, hits: 30, shots: 36, reactionMs: 400, bestStreak: 9 });
-      }
-      drillAt = t + 60 / (0.05 + p.active * 0.5);
-    }
-    if (g.s.tickets > 0 && t % 90 === 0) {
-      const q = QUEST_DEFS.filter((x) => g.questOpen(x.id)).sort((a, b) => g.s.quests[a.id].plays - g.s.quests[b.id].plays)[0];
-      if (q && g.startQuest(q.id)) g.finishQuest(q.id, { score: p.quest, headline: '', stats: [], found: [] });
-      for (const s of SHED) while (g.buyShed(s.id));
-    }
-    if (t % 5 === 0) shop(g, p);
-    HELPERS.forEach((h) => { if (g.owned(h.id)) mark(h.name, t); });
-    if (g.ribbonGain() >= 1) mark('first ribbon', t);
-    const want = Math.max(6, g.s.ribbonsEver * 0.5);
-    if (g.ribbonGain() >= want) {
-      const n = g.prestige(); mark(`trip ${g.s.prestiges} (+${n}, ${g.s.zone})`, t);
-      const pr = [...PERKS]; let again = true;
-      while (again) { again = false; pr.sort((a, b) => g.perkCost(a.id) - g.perkCost(b.id)); for (const x of pr) if (g.buyPerk(x.id)) { again = true; break; } }
-    }
-  }
-  if (log) {
-    console.log(`\n== ${p.name}, ${hours} h: life ${fmt(g.s.lifeTin)}, ribbons ${fmt(g.s.ribbonsEver)}, trips ${g.s.prestiges}, zone ${g.s.zone}, to-do ${g.s.todo}, skills ${(['speed', 'precision', 'tracking'] as const).map((k) => g.level(k)).join('/')}`);
-    console.log(`   longest wait to buy in first 90 min: ${time(gap)} at ${time(gapAt)}`);
-    for (const [n, t] of marks.slice(0, 26)) console.log(`   ${time(t).padStart(9)}  ${n}`);
-  }
-  return { g, marks, gap };
+async function pool<T>(jobs: (() => Promise<T>)[], n: number): Promise<T[]> {
+  const out: T[] = []; let next = 0;
+  await Promise.all(Array.from({ length: n }, async () => { while (next < jobs.length) { const i = next++; out[i] = await jobs[i]!(); } }));
+  return out;
 }
-if (process.argv[1]?.replace(/\\/g, '/').endsWith('scripts/sim.ts')) for (const p of PROFILES) if (!process.argv[2] || process.argv[2] === p.name) run(p, +(process.argv[3] ?? 8), 1, true);
+
+const median = (xs: (number | undefined | null)[]) => {
+  const a = xs.map((x) => x ?? Infinity).sort((p, q) => p - q), m = a.length >> 1;
+  return a.length % 2 ? a[m]! : (a[m - 1]! + a[m]!) / 2;
+};
+const t = (s: number) => (Number.isFinite(s) ? time(s) : 'never');
+const x = (n: number, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : '-');
+
+function report(rs: Result[], trips: boolean) {
+  const mark = (n: string) => median(rs.map((r) => r.marks[n]));
+  const at = (n: number) => median(rs.map((r) => r.trips[n]?.at));
+  console.log(`\n=== ${rs[0]!.profile}: median of ${rs.length} seeds, ${rs[0]!.hours} h`);
+  console.log(`first helper ${t(mark('helper'))} | first upgrade ${t(mark('upgrade'))} | first drill opens ${t(mark('drill'))} | fishing ${t(mark('fishing'))} | leaves ${t(mark('leaves'))} | fireflies ${t(mark('fireflies'))} | darts ${t(mark('darts'))}`);
+  console.log(`longest wait to buy: ${t(median(rs.map((r) => r.gap1)))} in hour 1 (at ${t(median(rs.map((r) => r.gap1At)))}), ${t(median(rs.map((r) => r.gap3)))} in hours 1-3 (at ${t(median(rs.map((r) => r.gap3At)))})`);
+  console.log(`first ribbon ${t(mark('ribbon1'))} (with the ribbonMin patch ${t(mark('ribbonMin'))}) | first trip ${t(at(0))} with ${x(median(rs.map((r) => r.trips[0]?.gain)), 0)} ribbons`);
+  // Trips that happen inside the first ten hours.
+  const n = median(rs.map((r) => r.trips.filter((q) => q.at <= 36000).length));
+  const lens: number[] = [], rebuild: string[] = [];
+  for (let i = 1; i < Math.floor(n); i++) {
+    lens.push(median(rs.map((r) => (r.trips[i] ? r.trips[i]!.at - r.trips[i - 1]!.at : undefined))));
+    rebuild.push(x(median(rs.map((r) => r.trips[i - 1]?.rebuild)) / 60, 0));
+  }
+  console.log(`trips by 10 h: ${x(n, 0)} | later trip lengths (min) ${lens.map((l) => x(l / 60, 0)).join(' ')} | rebuild to the old rate (min) ${rebuild.join(' ')}`);
+  // How long it takes to get back to the old rate, against how long the run before took. Below 1 is faster.
+  const faster = rs.flatMap((r) => r.trips.slice(0, -1).filter((q) => q.at <= 36000 && q.rebuild !== null).map((q) => q.rebuild! / (q.at - (r.trips[r.trips.indexOf(q) - 1]?.at ?? 0))));
+  console.log(`rebuild takes ${x(median(faster), 2)} of the run that set the rate (median)`);
+  console.log(`locations: fair on trip ${x(median(rs.map((r) => r.trips.findIndex((q) => q.zone !== 'backyard') + 1)), 0)} | quarry ${t(mark('open:quarry'))} | boardwalk ${t(mark('open:boardwalk'))} | moon ${t(mark('open:moon'))}`);
+  console.log(`active / idle earnings from the same state: ${['0.5', '3', '10'].map((h) => `${h} h ${x(median(rs.map((r) => r.ratio[h])))}x`).join(', ')}`);
+  const share = SOURCES.map((k) => `${k} ${x(100 * median(rs.map((r) => r.split[k] / SOURCES.reduce((a, s) => a + r.split[s], 0))), 0)}%`);
+  console.log(`income, first 10 h: ${share.join(' | ')}`);
+  const secs = rs[0]!.todos.map((d) => ({ text: d.text, s: median(rs.map((r) => r.todos.find((q) => q.text === d.text)?.secs)), at: median(rs.map((r) => r.todos.find((q) => q.text === d.text)?.at)) })).filter((d) => Number.isFinite(d.s));
+  const off = secs.filter((d) => d.s < 20 || d.s > 90);
+  console.log(`to-do: reached ${x(median(rs.map((r) => r.todo)), 0)} | tin rewards ${secs.length - off.length}/${secs.length} worth 20-90 s${off.length ? ' | outside: ' + off.map((d) => `"${d.text}" ${x(d.s, 0)}s at ${t(d.at)}`).join('; ') : ''}`);
+  console.log(`ranks ${x(median(rs.map((r) => r.ranks)), 0)} | finds ${x(median(rs.map((r) => r.found)), 0)} | mastery ${[0, 1, 2, 3].map((i) => x(median(rs.map((r) => r.mastery[i])), 0)).join('/')} | skills ${[0, 1, 2].map((i) => x(median(rs.map((r) => r.skills[i])), 0)).join('/')}`);
+  console.log('curve: ' + rs[0]!.curve.map((c, i) => `${c.h} h: 1e${x(median(rs.map((r) => r.curve[i]?.life)))} tin, ${x(median(rs.map((r) => r.curve[i]?.ribbons)), 0)} ribbons, ${x(median(rs.map((r) => r.curve[i]?.trips)), 0)} trips`).join('\n       '));
+  if (process.argv.includes('--todos')) for (const d of rs[0]!.todos) { const all = rs.map((r) => r.todos.find((q) => q.text === d.text)); console.log(`   ${t(median(all.map((q) => q?.at))).padStart(8)}  ${x(median(all.map((q) => q?.secs)), 0).padStart(4)} s  ${d.text}`); }
+  if (trips) for (const q of rs[0]!.trips.slice(0, 30)) console.log(`   ${t(q.at).padStart(8)}  +${q.gain} = ${q.ever} (${q.zone}), rebuild ${q.rebuild === null ? '-' : t(q.rebuild)}`);
+}
+
+async function main() {
+  const hours = +arg('hours', '16');
+  const one = arg('one', '');
+  if (one) { process.stdout.write(JSON.stringify(simulate(PROFILES.find((p) => p.name === one)!, hours, +arg('seed', '1')))); return; }
+  const only = arg('profile', ''), seeds = +arg('seeds', '5');
+  const who = PROFILES.filter((p) => !only || p.name === only);
+  const started = Date.now();
+  const all = await pool(who.flatMap((p) => Array.from({ length: seeds }, (_, i) => () => child(p.name, hours, i + 1))), Math.max(1, availableParallelism() - 1));
+  for (const p of who) report(all.filter((r) => r.profile === p.name), process.argv.includes('--trips'));
+  console.log(`\n${((Date.now() - started) / 1000).toFixed(0)} s`);
+}
+main();

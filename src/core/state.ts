@@ -1,4 +1,5 @@
 import type { GameState, Settings } from './types';
+import { ZONES } from '../content/meta';
 
 export const DEFAULT_SETTINGS: Settings = {
   master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90,
@@ -36,12 +37,22 @@ function merge<T>(base: T, saved: unknown): T {
   return (typeof saved === typeof base ? saved : base) as T;
 }
 
+/** merge() checks known fields only: the open-ended ones are checked here. */
+function repair(s: GameState): GameState {
+  if (!ZONES.some((z) => z.id === s.zone)) s.zone = 'backyard';
+  s.buffs = s.buffs.filter((b) => isObj(b) && Number.isFinite(b.mult) && Number.isFinite(b.left));
+  for (const k of ['helpers', 'shed', 'perks', 'found'] as const) {
+    s[k] = Object.fromEntries(Object.entries(s[k]).filter(([, n]) => Number.isInteger(n) && n >= 0));
+  }
+  return s;
+}
+
 export const serialize = (s: GameState) => JSON.stringify(s);
 /** Throws on something that is not a PLINK save. */
 export function deserialize(json: string, now: number): GameState {
   const raw: unknown = JSON.parse(json);
   if (!isObj(raw) || raw.v !== 1) throw new Error('Not a PLINK save');
-  return merge(newState(now), raw);
+  return repair(merge(newState(now), raw));
 }
 export const exportCode = (s: GameState) => 'PLINK1:' + btoa(unescape(encodeURIComponent(serialize(s))));
 export function importCode(code: string, now: number): GameState {

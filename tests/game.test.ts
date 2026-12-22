@@ -4,6 +4,7 @@ import { deserialize, exportCode, importCode, newState, serialize } from '../src
 import { fmt, time } from '../src/core/format';
 import { HELPERS } from '../src/content/helpers';
 import { UPGRADES } from '../src/content/upgrades';
+import { TUNE } from '../src/content/meta';
 
 const make = (rng = () => 0.99) => new Game(newState(0), rng);
 
@@ -39,7 +40,7 @@ describe('economy', () => {
     const g = make(); g.s.helpers.kid = 5;
     const base = g.tps();
     for (let i = 0; i < 60; i++) g.hit({ kind: 'speed', quality: 1 });
-    expect(g.s.flow).toBe(1); expect(g.tps()).toBeGreaterThan(base * 1.9);
+    expect(g.s.flow).toBe(1); expect(g.tps()).toBeGreaterThan(base * (TUNE.flowMaxBase - 0.01));
     g.tick(1); expect(g.s.flow).toBe(1);
     for (let i = 0; i < 60; i++) g.tick(0.5);
     expect(g.s.flow).toBe(0);
