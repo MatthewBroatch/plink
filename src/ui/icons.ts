@@ -3,6 +3,7 @@ const line = (d: string) => s(`<g fill="none" stroke="currentColor" stroke-width
 
 export const TAB_ICONS = {
   shop: s('<g fill="currentColor"><path d="M13 12c0-3 22-3 22 0v25c0 3-22 3-22 0z" opacity=".35"/><ellipse cx="24" cy="12" rx="11" ry="3.6"/><path d="M13 20c6 3 16 3 22 0v10c-6 3-16 3-22 0z"/></g>'),
+  yard: line('<path d="M4 36h40M4 28h40M10 22v20M24 22v20M38 22v20"/><path d="M18 7h12v15H18zM18 12h12"/>'),
   drills: line('<circle cx="24" cy="24" r="16"/><circle cx="24" cy="24" r="7"/><path d="M24 3v8M24 37v8M3 24h8M37 24h8"/>'),
   quests: line('<path d="M12 42 36 6v20a6 6 0 0 1-12 0"/><path d="M16 36l7 5"/>'),
   shed: line('<path d="M6 21 24 7l18 14M10 19v22h28V19"/><path d="M19 41V27h10v14M19 34h10"/>'),
@@ -19,6 +20,7 @@ export const RES_ICONS = {
   glow: s('<path d="M13 15h22v24c0 3-22 3-22 0z" fill="#9ed8d8" opacity=".75"/><path d="M14 8h20v7H14z" fill="#8a6038"/><circle cx="24" cy="28" r="9" fill="#fff3a0" opacity=".6"/><circle cx="24" cy="28" r="4.500" fill="#ffdf3d"/><circle cx="18" cy="35" r="2" fill="#ffdf3d"/><circle cx="31" cy="21" r="2" fill="#ffdf3d"/>'),
   chalk: s('<path d="M7 10h34v26H7z" fill="#2c4a40"/><path d="M7 10h34v26H7z" fill="none" stroke="#8a6038" stroke-width="4"/><path d="M14 29V17M19 29V17M24 29V17M12 26l15-6" stroke="#fbfaf3" stroke-width="2.600" stroke-linecap="round"/><path d="m31 38 9-4 2 4-9 4z" fill="#fbfaf3"/>'),
 };
+export const TWIG_ICON = s('<path d="M5 14l19 9 17 16" fill="none" stroke="#7a4a26" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M24 23l-5 15M15 18l5-9" fill="none" stroke="#a86a3a" stroke-width="4" stroke-linecap="round"/><path d="M20 9c2-6 9-7 13-4-2 5-8 7-13 4z" fill="#4f9a3c"/>');
 export const RIG_ICON = s('<g transform="rotate(-28 24 24)"><path d="M3 18h27v9H3z" fill="#5b8be6"/><path d="M1 16h5v13H1zM17 16.500h5v12h-5z" fill="#f7b92b"/><path d="M26 15h14v13H26z" fill="#c4cbd6"/><path d="M27 11h12v5H27z" fill="#e23d28"/><path d="M36 26h10l3 15H39l-5-13z" fill="#a86a3a"/><path d="M12 27h13v5H15z" fill="#7a4a26"/><path d="M5 12h3v5H5z" fill="#e23d28"/></g>');
 
 export const HELPER_ICONS: Record<string, string> = {
@@ -32,4 +34,12 @@ export const HELPER_ICONS: Record<string, string> = {
   vane: s('<path d="M22 20h4v26h-4z" fill="#5b6675"/><path d="M4 20h30v5H4z" fill="#e23d28"/><path d="m33 14 12 8.500L33 31z" fill="#e23d28"/><path d="M4 14h8v17H4z" fill="#b32a19"/><path d="M15 17c0-6 3-10 8-10l3-4 1 5c4 1 5 5 4 9z" fill="#f7b92b"/><path d="M12 36h24" stroke="#5b6675" stroke-width="3.500" stroke-linecap="round"/>'),
   tractor: s('<path d="M8 20h30v14H8z" fill="#e23d28"/><path d="M8 7h15v14H8z" fill="#b32a19"/><path d="M11 10h9v8h-9z" fill="#bfe6f5"/><path d="M27 6h3v14h-3zM32 6h3v14h-3zM37 6h3v14h-3z" fill="#3b4350"/><circle cx="14" cy="35" r="11" fill="#232b3d"/><circle cx="14" cy="35" r="5" fill="#f7b92b"/><circle cx="37" cy="39" r="7" fill="#232b3d"/><circle cx="37" cy="39" r="3" fill="#f7b92b"/>'),
   satellite: s('<path d="M17 17h14v14H17z" fill="#dfe3ea" transform="rotate(45 24 24)"/><path d="m3 13 10-10 9 9-10 10zM26 36l10-10 9 9-10 10z" fill="#2d59bd"/><path d="m8 8 9 9M31 31l9 9" stroke="#8ed0ee" stroke-width="2"/><path d="M30 18c2-5 8-7 12-5-1 5-5 9-11 8z" fill="#f7b92b"/><circle cx="24" cy="24" r="4" fill="#e23d28"/>'),
+};
+
+export const TARGET_ICONS = {
+  can: TIN,
+  plate: s('<circle cx="24" cy="24" r="20" fill="#fbfaf3" stroke="#12295f" stroke-width="2"/><circle cx="24" cy="24" r="14" fill="#1b3f8f"/><circle cx="24" cy="24" r="8.500" fill="#fbfaf3"/><circle cx="24" cy="24" r="4" fill="#e23d28"/>'),
+  balloon: s('<path d="M24 40c-9-5-14-12-14-20a14 14 0 0 1 28 0c0 8-5 15-14 20z" fill="#3d9fb8"/><path d="m20 44 4-5 4 5z" fill="#2a7389"/><path d="M16 19c0-5 3-8 7-9" stroke="#d7f0f2" stroke-width="3" fill="none" stroke-linecap="round"/>'),
+  golden: s('<path d="M12 8h24c4 10 4 22 0 32H12C8 30 8 18 12 8z" fill="#f7b92b"/><path d="M30 8h6c4 10 4 22 0 32h-6c3-10 3-22 0-32z" fill="#c98508"/><path d="M10 15h28M9 24h30M10 33h28" stroke="#12295f" stroke-width="3"/><path d="M16 10v28" stroke="#ffe08a" stroke-width="2.500"/>'),
+  coin: s('<circle cx="24" cy="24" r="17" fill="#b8683a"/><circle cx="24" cy="24" r="12" fill="#e59a63"/><path d="m24 15 2.700 5.600 6 .8-4.400 4.200 1.100 6-5.400-2.900-5.400 2.900 1.100-6-4.400-4.200 6-.8z" fill="#b8683a"/>'),
 };

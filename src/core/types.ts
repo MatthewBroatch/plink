@@ -16,7 +16,8 @@ export const RANK_NAMES = ['Rust', 'Tin', 'Bronze', 'Silver', 'Gold', 'Deadeye']
 export type SfxName =
   | 'shot' | 'plink' | 'bull' | 'miss' | 'trackTick' | 'pop' | 'golden' | 'countdown' | 'go'
   | 'drillEnd' | 'rankUp' | 'buy' | 'deny' | 'click' | 'unlock' | 'ribbon'
-  | 'splash' | 'reel' | 'catch' | 'snap' | 'blower' | 'rustle' | 'firefly' | 'dart' | 'whoosh';
+  | 'splash' | 'reel' | 'catch' | 'snap' | 'blower' | 'rustle' | 'firefly' | 'dart' | 'whoosh'
+  | 'slam' | 'riser' | 'glass' | 'poof' | 'deflate' | 'cloth' | 'squeal' | 'splat';
 export interface Sfx {
   /** pitch: 1 = normal. Raise it with combo for the "climbing plinks" feel. */
   play(name: SfxName, opts?: { pitch?: number; volume?: number; pan?: number }): void;
@@ -35,6 +36,7 @@ export interface Settings {
   reducedMotion: boolean;
   quality: 'high' | 'low';
   notation: 'suffix' | 'scientific';
+  showFps: boolean;
 }
 
 // ---------- 3D range ----------
@@ -65,9 +67,28 @@ export interface HitReport {
   /** 0..1. 1 = dead centre, or instant for speed targets. */
   quality: number;
   reactionMs?: number;
+  /** Free play only: what was hit, so its level can raise the pay. */
+  target?: 'can' | 'plate' | 'coin';
+  /** Set when the target was a coin: 1 copper, 2 silver, 3 gold. Pays a multiple. */
+  coin?: 1 | 2 | 3;
 }
 export interface HitReward { tin: number; crit: boolean; /** ready-to-draw, e.g. "+1.24K" */ text: string }
 export interface GoldenReward { title: string; text: string }
+
+export interface YardPlan {
+  /** 0 only in a brand-new game, before the cans have made their entrance. */
+  cans: number;
+  /** Bullseyes up at once. 0 = not opened yet. */
+  plates: number;
+  /** Average seconds between balloons. 0 = not opened yet. */
+  balloonEvery: number;
+  /** Best coin the yard holds: 0 none, 1 copper, 2 silver, 3 gold. */
+  coinTier: 0 | 1 | 2 | 3;
+  /** Average seconds between coins. */
+  coinEvery: number;
+  /** A coin's whole life in seconds, across all its jumps, and what every shot fired takes off it. */
+  coinSeconds: number; coinShot: number;
+}
 
 /** What the core gives the range. The range never imports the game. */
 export interface RangeApi {
@@ -83,6 +104,14 @@ export interface RangeApi {
   /** Call each frame a tracking target exists and the player is firing. Returns a reward about 5x/s while on target. */
   track(dt: number, onTarget: boolean): HitReward | null;
   golden(): GoldenReward;
+  /** A free-play balloon burst. Pays out and starts the Tailwind boost; draw title and text like a golden can, smaller. */
+  balloon(): GoldenReward;
+  /** What free play should hold right now. Read it often: the player opens and levels targets mid-play. */
+  yard(): Readonly<YardPlan>;
+  /** Index into GUN_LOOKS (src/content/gun.ts). Goes up with the popgun's level, and back to 0 after a road trip. */
+  gunLook(): number;
+  /** true while the player still needs telling: label the balloon in the scene ("Hold fire"). */
+  teachBalloon(): boolean;
   drillFinished(r: DrillResult): void;
   drillAborted(): void;
   /** FPS mode: tells the UI whether the pointer is captured. */
@@ -97,6 +126,10 @@ export interface RangeHandle {
   setZone(id: ZoneId): void;
   refreshHelpers(): void;
   applySettings(): void;
+  /** The boss-fight entrance of a new target, over the whole stage. Calls `done` once, when play can go on. */
+  introduce(target: 'can' | 'plate' | 'balloon' | 'golden' | 'coin', title: string, line: string, done: () => void): void;
+  /** FPS mode: capture or release the mouse. capture must be called from a click or key press. No effect in cursor mode. */
+  captureMouse(on: boolean): void;
   /** true while a side quest or full-screen panel covers it: stop rendering and input. */
   setPaused(paused: boolean): void;
   dispose(): void;
@@ -143,6 +176,10 @@ export interface GameState {
   helpers: Record<string, number>;
   upgrades: string[];
   rig: number;
+  /** 2 = yard levels are the big kind. Saves without it count in small ones. */
+  yard: number;
+  /** Level of each yard target. 0 or missing = not opened. */
+  targets: Record<string, number>;
   xp: Record<Skill, number>;
   flow: number;
   drills: Partial<Record<DrillId, { best: number; rank: Rank; plays: number; fresh: number; history: number[]; bestReaction: number | null }>>;
@@ -157,7 +194,9 @@ export interface GameState {
   goldenIn: number;
   todo: number;
   achievements: string[];
-  stats: { shots: number; hits: number; bulls: number; trackSec: number; golden: number; playSec: number; bestTps: number; startedAt: number };
+  /** Guide entries the player has opened. */
+  seen: string[];
+  stats: { shots: number; hits: number; bulls: number; trackSec: number; golden: number; pops: number; coins: number; playSec: number; bestTps: number; startedAt: number };
   settings: Settings;
   savedAt: number;
 }

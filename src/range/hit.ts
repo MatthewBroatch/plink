@@ -59,7 +59,7 @@ function rayCylinder(r: Ray, R: number, y0: number, y1: number): number {
   }
   return best;
 }
-function inPoly(p: readonly (readonly [number, number])[], x: number, y: number): boolean {
+export function inPoly(p: readonly (readonly [number, number])[], x: number, y: number): boolean {
   let inside = false;
   for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
     const a = p[i]!, b = p[j]!;

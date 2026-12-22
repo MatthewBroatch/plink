@@ -172,15 +172,17 @@ const LABELS: { word: string; bg: string; band: string; ink: string }[] = [
   { word: 'TUNA', bg: '#2d59bd', band: '#fbfaf3', ink: '#1b3f8f' },
 ];
 export const LABEL_COLORS = LABELS.map((l) => new THREE.Color(l.bg).getHex());
-export function canMaterials(): THREE.MeshLambertMaterial[] {
-  return LABELS.map((l) => {
+/** One can's label. `k` times the usual sharpness, for a can seen close up. */
+export function canMaterial(i: number, k = 1): THREE.MeshLambertMaterial {
+    const l = LABELS[i]!;
     const cv = document.createElement('canvas');
-    cv.width = 512; cv.height = 128;
+    cv.width = 512 * k; cv.height = 128 * k;
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     const draw = (): void => {
       const c = cv.getContext('2d')!;
+      c.setTransform(k, 0, 0, k, 0, 0);
       c.fillStyle = '#d5dade'; c.fillRect(0, 0, 512, 128);
       c.fillStyle = l.bg; c.fillRect(0, 13, 512, 102);
       c.fillStyle = l.band; c.fillRect(0, 36, 512, 56);
@@ -192,8 +194,8 @@ export function canMaterials(): THREE.MeshLambertMaterial[] {
     draw();
     void document.fonts?.load('40px "Bowlby One"').then(draw, () => {});
     return new THREE.MeshLambertMaterial({ map: tex });
-  });
 }
+export const canMaterials = (): THREE.MeshLambertMaterial[] => LABELS.map((_, i) => canMaterial(i));
 
 /** Rings as fractions of the plate radius. The mustard eye is exactly the "bull" zone of plateQuality. */
 export const PLATE_R = 0.44;
@@ -213,12 +215,55 @@ export function balloonGeometry(rx: number, ry: number): THREE.BufferGeometry {
     .add(new THREE.SphereGeometry(1, 6, 4), 0xffffff, -rx * 0.36, ry * 0.42, rx * 0.74, { sx: rx * 0.1, sy: ry * 0.18, sz: 0.02, rz: 0.5 })
     .build();
 }
+/** Maple leaf, one unit from stalk to tip and back. */
+const HALF: readonly (readonly [number, number])[] = [[0, 1], [0.2, 0.62], [0.4, 0.72], [0.32, 0.2], [0.58, 0.44], [0.66, 0.3], [1, 0.32], [0.88, 0.02], [0.96, -0.08], [0.5, -0.44], [0.56, -0.62], [0.07, -0.54], [0.05, -1]];
+export const LEAF: readonly (readonly [number, number])[] = [...HALF, ...HALF.slice(1).reverse().map(([x, y]): [number, number] => [-x, y])];
+/** Golden barrel, axis along z. Its corners stay inside the round hit area whichever way it rolls. */
+export function barrelGeometry(): THREE.BufferGeometry {
+  const b = new Builder(), q = Math.PI / 2, n = 14, prof = [[0.225, -0.34], [0.272, -0.2], [0.29, 0], [0.272, 0.2], [0.225, 0.34]].map(([r, y]) => new THREE.Vector2(r, y));
+  for (let i = 0; i < n; i++) b.add(new THREE.LatheGeometry(prof, 1, (i / n) * Math.PI * 2, (Math.PI * 2) / n), i % 2 ? 0xffd34a : 0xf2ab1c, 0, 0, 0, { rx: q });
+  for (const [z, r] of [[-0.29, 0.256], [-0.13, 0.294], [0.13, 0.294], [0.29, 0.256]] as const) b.cyl(r, r, 0.05, 16, 0xa8650c, 0, 0, z, { rx: q });
+  for (const s of [-1, 1]) {
+    b.cyl(0.21, 0.21, 0.02, 14, 0xffe48a, 0, 0, s * 0.332, { rx: q });
+    b.add(new THREE.ShapeGeometry(new THREE.Shape(LEAF.map(([x, y]) => new THREE.Vector2(x * 0.17, y * 0.17)))), 0xc22e18, 0, 0, s * 0.3435, { ry: s > 0 ? 0 : Math.PI });
+  }
+  b.cyl(0.04, 0.05, 0.05, 8, 0xfff6cf, 0, 0.295, 0);
+  return b.build();
+}
 export const CAP_R = 0.11;
 export function capGeometry(): THREE.BufferGeometry {
   const b = new Builder(), q = Math.PI / 2;
   b.cyl(CAP_R * 0.86, CAP_R, 0.05, 18, PAL.tomato, 0, 0, -0.025, { rx: q });
   b.cyl(CAP_R * 0.6, CAP_R * 0.6, 0.02, 14, PAL.white, 0, 0, -0.006, { rx: q });
   return b.build();
+}
+/** Coin radius by tier at 10 m: about 60%, 45% and 30% of a can's width across. */
+export const COIN_R = [0, 0.156, 0.117, 0.08] as const;
+export const COIN_COLORS = [0, 0xe0803c, 0xdfe7ee, 0xffcb30] as const;
+/** Dark rim, so a coin stands off a pale sky as well as a dark fence. */
+const COIN_RIM = [0, 0x6e2f10, 0x33465e, 0x7a4a00] as const;
+const COIN_DARK = [0, 0xa9511f, 0x97a5b3, 0xc98a08] as const;
+/** Raised rim, sunk face, a tin-can stamp on both sides. */
+export function coinGeometry(tier: 1 | 2 | 3): THREE.BufferGeometry {
+  const b = new Builder(), r = COIN_R[tier], q = Math.PI / 2, t = r * 0.2;
+  b.cyl(r, r, t, 20, COIN_COLORS[tier], 0, 0, 0, { rx: q }).cyl(r * 0.78, r * 0.78, t * 1.06, 18, COIN_DARK[tier], 0, 0, 0, { rx: q });
+  b.box(r * 0.62, r * 0.84, t * 1.25, COIN_COLORS[tier]).box(r * 0.74, r * 0.13, t * 1.32, 0xffffff, 0, r * 0.4, 0).box(r * 0.74, r * 0.13, t * 1.32, 0xffffff, 0, -r * 0.4, 0);
+  return b.build();
+}
+/** Pale lens that always faces you and is exactly the hit area, so an edge-on coin still shows its full target. */
+export function coinHalo(tier: 1 | 2 | 3): THREE.BufferGeometry {
+  const r = COIN_R[tier], n = 28, dark = new THREE.Color(COIN_RIM[tier]), p: number[] = [], c: number[] = [], in_ = 0.8;
+  const v = (a: number, f: number, al: number, rim = false): void => { p.push(Math.cos(a) * r * f, Math.sin(a) * r * f, 0); if (rim) c.push(dark.r, dark.g, dark.b, al); else c.push(1, 1, 0.9, al); };
+  const ring = (a: number, b: number, f: number, g: number, al: number, rim: boolean): void => { v(a, f, al, rim); v(a, g, al, rim); v(b, g, al, rim); v(a, f, al, rim); v(b, g, al, rim); v(b, f, al, rim); };
+  for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, b = ((i + 1) / n) * Math.PI * 2; v(0, 0, 0.12); v(a, in_, 0.3); v(b, in_, 0.3); ring(a, b, in_, 0.89, 0.9, false); ring(a, b, 0.89, 1, 0.95, true); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 4));
+  return g;
+}
+export function glintGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, r = i % 2 ? 0.16 : 1; if (i) s.lineTo(Math.cos(a) * r, Math.sin(a) * r); else s.moveTo(r, 0); }
+  return new THREE.ShapeGeometry(s);
 }
 /** Duck outline, facing +x, feet at y = 0. The same points draw the duck and decide hits. */
 export const DUCK_POLY: [number, number][] = [

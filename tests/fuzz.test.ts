@@ -10,11 +10,15 @@ import { UPGRADES } from '../src/content/upgrades';
 import { DRILLS } from '../src/content/drills';
 import { COLLECTIBLES } from '../src/content/collectibles';
 import { PERKS, QUEST_DEFS, SHED, TUNE, ZONES } from '../src/content/meta';
+import { TARGETS } from '../src/content/targets';
 import { rngFrom } from '../scripts/player';
 import type { GameState, Skill } from '../src/core/types';
 
 const SKILLS: Skill[] = ['speed', 'precision', 'tracking'];
 const clone = (s: GameState) => structuredClone(s);
+
+/** The helpers wait for the bullseyes. */
+const YARD = { can: 1, plate: 1 };
 
 /** A fresh backyard, or somewhere around hour 100 and beyond. */
 function start(kind: 'fresh' | 'late' | 'absurd'): GameState {
@@ -26,6 +30,7 @@ function start(kind: 'fresh' | 'late' | 'absurd'): GameState {
   s.xp = { speed: 2e5, precision: 2e5, tracking: 2e5 };
   s.ribbons = s.ribbonsEver = kind === 'late' ? 50_000 : 1e12;
   s.res = { fish: 1e7, mulch: 1e7, glow: 1e7, chalk: 1e7 };
+  s.targets = kind === 'late' ? { ...YARD } : Object.fromEntries(TARGETS.map((t) => [t.id, 200]));
   return s;
 }
 
@@ -35,7 +40,26 @@ function act(g: Game, rng: () => number): string {
   const moves: [string, () => void][] = [
     ['tick', () => g.tick(pick([0, 1e-9, 0.016, 0.5, 0.5, 1, 7, 60, 1e4, 1e7]))],
     ['away', () => { g.away(pick([0, 0.001, 31, 3600, 4 * 3600, 1e9])); }],
-    ['hit', () => { const r = g.hit({ kind: pick(SKILLS), quality: pick([-5, 0, 0.3, 0.85, 1, 99]) }); expect(r.tin).toBeGreaterThanOrEqual(0); }],
+    ['hit', () => {
+      const r = g.hit({ kind: pick(SKILLS), quality: pick([-5, 0, 0.3, 0.85, 1, 99]), target: pick([undefined, 'can', 'plate', 'coin'] as const), coin: pick([undefined, undefined, 1, 2, 3] as const) });
+      expect(r.tin).toBeGreaterThanOrEqual(0);
+    }],
+    ['balloon', () => { g.balloon(); }],
+    ['arrive', () => { const next = g.nextTarget(); if (next) { expect(g.openTarget(next)).toBe(true); expect(g.target(next)).toBe(1); } }],
+    ['wrong arrival', () => {
+      const id = pick(TARGETS).id; if (id === g.nextTarget()) return;
+      const had = { ...s.targets }; expect(g.openTarget(id)).toBe(false); expect(s.targets).toEqual(had);
+    }],
+    ['target level', () => {
+      const id = pick(TARGETS).id, level = g.target(id), tin = s.tin;
+      if (g.buyTarget(id)) { expect(level).toBeGreaterThan(0); expect(g.target(id)).toBe(level + 1); }
+      else { expect(s.tin).toBe(tin); expect(g.target(id)).toBe(level); }
+    }],
+    ['quick-buy', () => {
+      if (rng() < 0.5) s.perks.quick = 1; else delete s.perks.quick;
+      const tin = s.tin;
+      if (g.buySuggested()) expect(g.perk('quick')).toBeGreaterThan(0); else expect(s.tin).toBe(tin);
+    }],
     ['miss', () => g.miss()],
     ['track', () => { g.track(pick([0, 0.016, 0.2, 5]), rng() < 0.8); }],
     ['golden', () => { g.golden(); }],
@@ -61,7 +85,8 @@ function act(g: Game, rng: () => number): string {
     ['exact', () => {
       const h = pick(HELPERS), n = pick([1, 2, 10, 75]), c = g.helperCost(h.id, n);
       if (!Number.isFinite(c)) return;
-      s.tin = c; expect(g.buyHelper(h.id, n)).toBe(true); expect(s.tin).toBe(0);
+      const open = g.helpersOpen();
+      s.tin = c; expect(g.buyHelper(h.id, n)).toBe(open); expect(s.tin).toBe(open ? 0 : c);
     }],
     ['windfall', () => { s.tin += s.tin + 10 ** Math.floor(rng() * 12); s.runTin += s.tin; s.lifeTin += s.tin; }],
     ['perks on', () => { s.perks.errands = 1; s.perks.list = 1; s.perks.lunch = 5; }],
@@ -80,6 +105,8 @@ function check(g: Game, where: string) {
   for (const [k, v] of Object.entries(s.res)) good(k, v);
   for (const [k, v] of Object.entries(s.helpers)) { good(k, v); if (!Number.isInteger(v)) bad.push(`${k} not whole`); }
   for (const k of SKILLS) good(`xp.${k}`, s.xp[k]);
+  for (const [k, v] of Object.entries(s.targets)) { good(`target ${k}`, v!); if (!Number.isInteger(v)) bad.push(`target ${k} not whole`); }
+  good('streakMult', g.streakMult());
   if (!(s.flow >= 0 && s.flow <= 1)) bad.push(`flow=${s.flow}`);
   good('baseTps', g.baseTps()); good('tps', g.tps()); good('shotValue', g.shotValue());
   const m = g.mods();
@@ -116,6 +143,9 @@ describe('random play', () => {
 });
 
 describe('buying at the edges', () => {
+  it('sells no helper in a brand-new yard, however rich', () => {
+    for (const h of HELPERS) { const g = new Game(newState(0)); g.s.tin = 1e200; expect(g.buyHelper(h.id, 1), h.id).toBe(false); expect(g.s.tin).toBe(1e200); }
+  });
   it('maxBuy at the price of n takes n (or, from a rounding fault below, n - 1), and fewer when short', () => {
     for (const h of HELPERS) for (const owned of [0, 1, 9, 37, 250, 1000]) for (const n of [1, 2, 10, 64, 500]) {
       const g = new Game(newState(0)); g.s.helpers[h.id] = owned;
@@ -127,7 +157,7 @@ describe('buying at the edges', () => {
   });
   it('maxBuy stays affordable and quick with enormous piles', () => {
     for (const tin of [1e26, 1e100, 1e200, 1e300]) for (const h of HELPERS) {
-      const g = new Game(newState(0)); g.s.tin = tin;
+      const g = new Game(newState(0)); g.s.tin = tin; g.s.targets = { ...YARD };
       const n = g.maxBuy(h.id);
       expect(g.helperCost(h.id, n)).toBeLessThanOrEqual(tin);
       expect(g.helperCost(h.id, n + 1)).toBeGreaterThan(tin);
@@ -151,7 +181,7 @@ describe('buying at the edges', () => {
     }
   });
   it('auto-buy perks spend at most what is there', () => {
-    const g = new Game(newState(0), () => 0.99); g.s.perks = { errands: 1, list: 1 };
+    const g = new Game(newState(0), () => 0.99); g.s.perks = { errands: 1, list: 1 }; g.s.targets = { ...YARD };
     for (let i = 0; i < 3000; i++) { g.s.tin += 10 ** (i % 14); g.s.runTin += 10 ** (i % 14); g.tick(1); expect(g.s.tin).toBeGreaterThanOrEqual(0); }
     expect(g.s.upgrades.length).toBeGreaterThan(5); expect(g.owned('kid')).toBeGreaterThan(0);
   });

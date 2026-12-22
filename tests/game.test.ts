@@ -6,7 +6,8 @@ import { HELPERS } from '../src/content/helpers';
 import { UPGRADES } from '../src/content/upgrades';
 import { TUNE } from '../src/content/meta';
 
-const make = (rng = () => 0.99) => new Game(newState(0), rng);
+/** A game just past the opening: the bullseyes have arrived, so helpers can be hired. */
+const make = (rng = () => 0.99) => new Game({ ...newState(0), targets: { can: 1, plate: 1 } }, rng);
 
 describe('economy', () => {
   it('earns nothing with no helpers and pays per hit', () => {

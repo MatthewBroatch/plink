@@ -24,6 +24,38 @@ garden gnomes on autocannons. Helpers earn while you rest; your own aim permanen
 | Precision | bullseyes, Bottle Caps, darts | your shots pay more, crit chance |
 | Tracking | balloons, ducks, fishing, leaves | Flow goes higher and lasts longer, better offline pay |
 
+## First person and the guide
+First person is the default (cursor on touch, or where the page may not capture the mouse). Captured, the player cannot
+reach the panel, so whatever the panel offers must also be reachable from the keyboard:
+- **E** swaps between aiming and the panel. **F** opens the prompt. **1-7** open a tab. **B** buys what `Game.suggest()`
+  names, but only with the Quick Hands perk: before a first road trip, choosing what to buy is the game.
+- One prompt at a time, in this order: a short tip (once), something new (waits until opened), an idea (rare, times out).
+- Each drill, side quest, the Shed and the trip has one card in `src/content/guide.ts`: what it is, how it plays, what you get.
+- The "Next" plate shows progress to the next unlock on a log scale. Dialogs borrow the mouse and give it back.
+
+## The first minutes
+A new game is an empty yard. The cans make their entrance a moment after the player starts to aim, and the counter is all
+there is on screen. `src/content/reveal.ts` brings in each other part when it first matters, and nothing disappears again.
+The shop is a panel in the middle, shown only when opened (E). It starts with the popgun, then the targets; helpers come
+once the bullseyes have arrived. Aim for one new thing about every two minutes.
+
+## Yard targets
+They arrive by lifetime tin (`src/content/targets.ts`), each with a NEW ENEMY entrance, and only while the player is
+aiming (`arrivals` in `src/main.ts`). Levels are bought: pay per hit rises quickly and levels off, every level lifts all
+tin a little (so shooting never outgrows the helpers), and levels 2, 4, 7 and 11 bring more of them.
+Yard levels are few and big, for targets and the popgun alike: each one should be noticed. Helpers are the many small buys.
+A road trip keeps the targets and resets their levels.
+1. **Cans** are the steady income. 2. **Bullseyes** pay for precision.
+3. **The balloon**: hold fire until it gives, and it squeals off into the distance. Flow fills, and Tailwind lifts all tin for a few seconds.
+4. **The golden barrel** is the rare big boost: quick, and full of maple syrup, which goes everywhere.
+5. **Coins** are a chase: each hit pays and the coin jumps. Its time runs down, and every shot costs some more.
+
+**Streak** (upgrade): hits in a row pay more, up to a cap. Fast, clean hits build it quicker. One miss ends it.
+**The scenery answers back.** Sunflowers go poof, windows shatter, the rubber duck deflates, the washing gets holes and
+picket boards spin to a new colour, and the chimney drops bricks. In free play these shots are neither hits nor misses: no pay, and no broken streak.
+Everything but the paint mends itself.
+**The gun** starts as a twig and changes its look at the levels in `src/content/gun.ts`, with widening gaps.
+
 ## Look
 Low-poly, flat-shaded, sunlit; long soft shadows, chunky toy shapes. UI is **vitreous enamel signage**: cobalt plates
 with a white inset rule, tomato red for the main action, mustard for tin. Bowlby One for signs and figures, Figtree

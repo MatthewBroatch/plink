@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ZoneId } from '../core/types';
+import type { Cut, PropSpec } from './props';
 import { Builder, PAL, rng32 } from './geo';
 
 /** Where targets live. Every zone dresses the same spots, so aim skills carry over. */
@@ -13,7 +14,22 @@ export interface Look {
   /** Fraction of Earth gravity for everything that tumbles. */
   gravity: number; dust: number;
 }
-export interface Zone { look: Look; group: THREE.Group; update(t: number, calm: boolean): void; dispose(): void }
+export interface Zone { look: Look; group: THREE.Group; /** Things that react when shot. They are drawn by Props, not here. */ props: PropSpec[]; /** Pegs and such that belong to the props of narrow screens. */ near: THREE.Mesh | null; update(t: number, calm: boolean): void; dispose(): void }
+
+/** A surface a coin can stand on: x, top y, z. */
+export type Perch = readonly [number, number, number];
+/** The spot (x, y, z) inside a prop that was placed with Builder.at. */
+const on = (px: number, pz: number, ry: number, s: number, x: number, y: number, z: number): Perch => [px + s * (x * Math.cos(ry) + z * Math.sin(ry)), y * s, pz + s * (z * Math.cos(ry) - x * Math.sin(ry))];
+/** Rail, posts and wire exist everywhere; the rest is each zone's own furniture. Blocked or off-screen spots are skipped at run time. */
+const SHARED: Perch[] = [...[-4.3, -3.1, -1.9, -0.7, 0.6, 1.7, 2.9, 4.1].map((x): Perch => [x, RAIL_Y, RAIL_Z]), ...POSTS.map((p): Perch => [p.x, p.y, p.z]), ...[-3.3, -1.2, 0.3, 2.1, 3.4].map((x): Perch => [x, LINE_Y + 0.05, LINE_Z])];
+const PERCH: Record<ZoneId, Perch[]> = {
+  backyard: [on(-7.6, -14, 0.42, 1, 1.2, 3.33, 0), on(-7.6, -14, 0.42, 1, 0.5, 3.33, 0), [-5.6, 4.05, LINE_Z], [5.6, 4.05, LINE_Z], [6.6, 3.7, -12.3], [-1.2, 1.8, -16.5], [1.1, 1.8, -16.5]],
+  fair: [[-5.6, 4.88, LINE_Z], [5.6, 4.88, LINE_Z], [-5.5, 1.95, -13.1], [5.75, 2.61, -13.4], [6.2, 2.61, -13.3], [1.2, 5.45, -30.9]],
+  quarry: [[-5.62, 4.72, LINE_Z], [5.62, 4.72, LINE_Z], on(-7.2, -14.6, 0.35, 0.95, 2.3, 3.28, 0.35), on(-7.2, -14.6, 0.35, 0.95, 1.5, 2.45, 0.35), [3.4, 4.6, -21.4], [2.6, 2.25, -21.4]],
+  boardwalk: [[-5.6, 5.06, LINE_Z], [5.6, 5.06, LINE_Z], [-3.6, RAIL_Y, RAIL_Z], [3.5, RAIL_Y, RAIL_Z]],
+  moon: [[-5.6, 4.98, LINE_Z], [5.6, 4.98, LINE_Z], [4.4, 2.22, -13], [4.95, 2.2, -13], on(-7.7, -14.4, 0.3, 1, 0.6, 2.46, 0), on(7.6, -15.2, -0.9, 1.1, -0.3, 2.96, 0.1)],
+};
+export const perches = (id: ZoneId): readonly Perch[] => [...PERCH[id], ...SHARED];
 
 const LOOKS: Record<ZoneId, Look> = {
   backyard: { skyTop: 0x4fa9dd, skyMid: PAL.sky, skyLow: 0xe6f4ee, fog: 0xcfe9ee, fogNear: 30, fogFar: 95, sun: 0xfff0cf, sunInt: 3.3, sunPos: [-8, 12, 7], hemiSky: 0xcfeaff, hemiGround: 0x86b05c, hemiInt: 1.9, gravity: 1, dust: 0xcfe0a0 },
@@ -24,7 +40,11 @@ const LOOKS: Record<ZoneId, Look> = {
 };
 
 type Move = (t: number) => void;
-interface Ctx { b: Builder; g: THREE.Group; mat: THREE.Material; moves: Move[]; own: { dispose(): void }[]; mesh(b: Builder, shadow?: boolean, mat?: THREE.Material): THREE.Mesh }
+interface Ctx { b: Builder; g: THREE.Group; mat: THREE.Material; moves: Move[]; own: { dispose(): void }[]; props: PropSpec[]; near: Builder | null; mesh(b: Builder, shadow?: boolean, mat?: THREE.Material): THREE.Mesh }
+
+/** A sheet of glass on something placed with Builder.at(px, 0, pz, ry, s). Behind it the scenery needs a dark opening. */
+const glass = (c: Ctx, px: number, pz: number, ry: number, s: number, x: number, y: number, z: number, w: number, h: number, turn = 0, rx = 0, round = false): void => { const p = on(px, pz, ry, s, x, y, z); c.props.push({ kind: 'pane', x: p[0], y: p[1], z: p[2], ry: ry + turn, rx, w: w * s, h: h * s, round }); };
+const DARK = 0x1d2738;
 
 // ---------- Reusable props ----------
 function tree(b: Builder, x: number, z: number, s: number, leaf: number, r: () => number): void {
@@ -106,14 +126,14 @@ function backyard(c: Ctx): void {
     return new THREE.Color(stripe ? PAL.lawn : 0x62a63b).multiplyScalar(0.965 + q * 0.07).getHex();
   });
   // Front fence: the cans stand on it.
-  b.box(32, 0.07, 0.36, PAL.wood, 0, RAIL_Y - 0.035, RAIL_Z, { jitter: 0.03 }).box(32, 0.12, 0.05, PAL.woodDark, 0, 0.42, RAIL_Z - 0.06);
-  for (let x = -15.9; x <= 15.9; x += 0.27) b.box(0.2, 1.03 + r() * 0.03, 0.05, 0xf3efe2, x, 0.54, RAIL_Z, { jitter: 0.05, rz: (r() - 0.5) * 0.03 });
+  b.box(32, 0.07, 0.36, PAL.wood, 0, RAIL_Y - 0.035, RAIL_Z, { jitter: 0.03 }).box(32, 0.12, 0.05, PAL.woodDark, 0, 0.42, RAIL_Z - 0.13);
+  c.props.push({ kind: 'fence', x: -15.9, y: 0, z: RAIL_Z, step: 0.27 });
   posts(b, (x, y, z) => b.cyl(0.34, 0.34, 0.08, 8, PAL.wood, x, y - 0.04, z), 0.2, PAL.bark);
   // Washing line, with laundry kept to the sides.
   for (const s of [-1, 1]) b.cyl(0.07, 0.09, 4.05, 6, PAL.white, s * 5.6, 2.02, LINE_Z).box(0.1, 0.1, 1.2, PAL.white, s * 5.6, 3.95, LINE_Z);
   sag(b, -5.6, 5.6, LINE_Y + 0.06, LINE_Z, 0.06, 0.014, 0xe9e6da);
-  const cloth: [number, number, number, number][] = [[-5.0, 0.62, 0.85, PAL.tomato], [-4.25, 0.5, 0.7, PAL.white], [4.3, 0.7, 0.95, PAL.lift], [5.05, 0.5, 0.6, PAL.mustard]];
-  for (const [x, w, h, col] of cloth) b.box(w, h, 0.03, col, x, LINE_Y - h / 2, LINE_Z, { sway: 0.06 }).box(0.05, 0.12, 0.05, PAL.wood, x - w * 0.35, LINE_Y, LINE_Z).box(0.05, 0.12, 0.05, PAL.wood, x + w * 0.35, LINE_Y, LINE_Z);
+  const cloth: [number, Cut, number][] = [[-5.02, 'shirt', PAL.tomato], [-4.25, 'towel', PAL.lift], [4.3, 'trousers', PAL.white], [5.05, 'shorts', PAL.mustard]];
+  for (const [x, cut, color] of cloth) { c.props.push({ kind: 'cloth', x, y: LINE_Y + 0.02, z: LINE_Z, cut, color }); for (const s of [-1, 1]) b.box(0.05, 0.12, 0.06, PAL.wood, x + s * 0.17, LINE_Y + 0.01, LINE_Z); }
   // Back fence and hedge.
   for (let x = -30; x <= 30; x += 0.52) b.box(0.48, 1.75 + r() * 0.05, 0.07, PAL.wood, x, 0.87, -16.6, { jitter: 0.08 });
   b.box(60, 0.12, 0.06, PAL.woodDark, 0, 1.4, -16.53).box(60, 0.12, 0.06, PAL.woodDark, 0, 0.5, -16.53);
@@ -123,24 +143,29 @@ function backyard(c: Ctx): void {
     b.box(3, 2.2, 2.4, PAL.tomato, 0, 1.1, 0);
     for (let x = -1.4; x <= 1.4; x += 0.28) b.box(0.03, 2.2, 0.02, 0xb52e1d, x, 1.1, 1.21);
     b.box(0.95, 1.7, 0.06, PAL.white, -0.5, 0.86, 1.22).box(0.78, 1.52, 0.07, PAL.cobalt, -0.5, 0.82, 1.23).ico(0.05, 0, PAL.mustard, -0.2, 0.82, 1.3);
-    b.box(0.72, 0.6, 0.06, PAL.white, 0.8, 1.35, 1.22).box(0.56, 0.44, 0.07, 0x9fd6ea, 0.8, 1.35, 1.23).box(0.05, 0.44, 0.08, PAL.white, 0.8, 1.35, 1.24);
+    b.box(0.72, 0.6, 0.06, PAL.white, 0.8, 1.35, 1.22).box(0.56, 0.44, 0.06, DARK, 0.8, 1.35, 1.225).box(0.05, 0.44, 0.08, PAL.white, 0.8, 1.35, 1.24);
     b.gable(3.4, 1.15, 3, 0x5b4a4f, 0, 2.18, 0);
   });
+  for (const s of [-1, 1]) glass(c, -7.6, -14, 0.42, 1, 0.8 + s * 0.1525, 1.35, 1.265, 0.255, 0.44);
   // House beyond the fence.
   b.at(9.5, 0, -25, -0.35, 1.25, () => {
     b.box(7, 3.6, 4.5, 0xf6ead0, 0, 1.8, 0).gable(7.8, 2.5, 5.4, PAL.cobalt, 0, 3.55, 0);
-    b.box(0.8, 1.8, 0.8, 0xb35a42, 2, 5.6, 0);
-    for (const x of [-2.2, 0, 2.2]) b.box(1.1, 1.1, 0.08, PAL.white, x, 2.2, 2.26).box(0.9, 0.9, 0.1, 0x8cc9e2, x, 2.2, 2.27).box(0.06, 0.9, 0.12, PAL.white, x, 2.2, 2.28);
+    for (const x of [-2.2, 0, 2.2]) b.box(1.1, 1.1, 0.08, PAL.white, x, 2.2, 2.26).box(0.9, 0.9, 0.08, DARK, x, 2.2, 2.27).box(0.06, 0.9, 0.12, PAL.white, x, 2.2, 2.28);
   });
+  for (const x of [-2.2, 0, 2.2]) for (const s of [-1, 1]) glass(c, 9.5, -25, -0.35, 1.25, x + s * 0.24, 2.2, 2.325, 0.42, 0.9);
+  { const p = on(9.5, -25, -0.35, 1.25, 2, 0, 0); c.props.push({ kind: 'chimney', x: p[0], y: 0, z: p[2], ry: -0.35, s: 1.25 }); }
   tree(b, 7.3, -14, 1.25, 0x55a03c, r); tree(b, -11, -18.5, 1.55, 0x4a9038, r); tree(b, -2.8, -23, 1.5, 0x67ae47, r); tree(b, 3.2, -21, 1.15, 0x3f8536, r); tree(b, 14, -19, 1.6, 0x5aa843, r);
   for (let i = 0; i < 9; i++) pine(b, -30 + i * 7.4 + r() * 3, -36 - r() * 14, 2 + r(), 0x3d8048, r);
   // Tyre swing, paddling pool, barbecue, flower beds.
   b.bar(8.3, 3.9, -13.7, 8.3, 1.25, -13.7, 0.02, 0xd9c79a, 3).add(new THREE.TorusGeometry(0.34, 0.13, 6, 12), PAL.rubber, 8.3, 0.85, -13.7, { ry: 0.5 });
-  b.cyl(1.0, 1.0, 0.28, 14, PAL.lift, -5.4, 0.14, -8.1).cyl(0.88, 0.88, 0.02, 14, 0x9fe0f2, -5.4, 0.285, -8.1).cyl(1.03, 1.03, 0.06, 14, PAL.mustard, -5.4, 0.27, -8.1, { sy: 0.8 });
-  b.ico(0.13, 1, PAL.mustard, -5.2, 0.38, -7.9).ico(0.08, 1, PAL.mustard, -5.12, 0.52, -7.9).cone(0.04, 0.08, 4, PAL.tomato, -5.03, 0.51, -7.86, { rz: -1.57 });
+  c.props.push({ kind: 'duck', x: -4.25, y: 0, z: -8.1 }); // brings its pool
+  // A narrow screen sees none of the washing or the flower bed, so it gets its own, all of it lower than the rail the cans stand on.
+  const low = c.near = new Builder(rng32(5));
+  for (const [x, cut, color] of [[-0.44, 'shirt', PAL.tomato], [0.44, 'shorts', PAL.mustard]] as const) { c.props.push({ kind: 'cloth', x, y: 1.07, z: RAIL_Z + 0.13, cut, color, near: true }); for (const s of [-1, 1]) low.box(0.05, 0.12, 0.06, PAL.wood, x + s * 0.15, 1.05, RAIL_Z + 0.16); }
+  for (const [x, y] of [[-2.25, 0.8], [-1.3, 0.72], [1.3, 0.78], [2.25, 0.7]] as const) c.props.push({ kind: 'sunflower', x, y, z: RAIL_Z + 0.3, near: true });
   const cols = [PAL.tomato, PAL.mustard, PAL.white, PAL.pink];
   for (let i = 0; i < 46; i++) { const s = r() > 0.5 ? 1 : -1; flower(b, s * (2.2 + r() * 7), -10.5 - r() * 0.5, 0.2 + r() * 0.25, cols[i % 4]!); }
-  for (let i = 0; i < 5; i++) { const x = 5.6 + i * 0.62; b.bar(x, 0, -12.4, x, 1.7 + r() * 0.5, -12.4, 0.03, 0x4f8f3a, 4).cyl(0.26, 0.26, 0.05, 9, PAL.mustard, x, 1.95, -12.33, { rx: 1.35, sway: 0.05 }).cyl(0.13, 0.13, 0.07, 8, 0x5c3a22, x, 1.95, -12.31, { rx: 1.35, sway: 0.05 }); }
+  for (const x of [5.08, 5.64, 6.74, 7.3, 7.86]) { r(); c.props.push({ kind: 'sunflower', x, y: 1.95, z: -12.4 }); }
   for (let i = 0; i < 60; i++) { const x = (r() - 0.5) * 22, z = -4 - r() * 11; b.cone(0.05, 0.16, 3, r() > 0.5 ? 0x7fc152 : 0x4f9433, x, 0.07, z, { sway: 0.015 }); }
   clouds(c, 0xffffff, 17);
 }
@@ -213,16 +238,17 @@ function quarry(c: Ctx): void {
   // Toy excavator.
   const ex = (x: number, z: number, ry: number, s: number): void => { b.at(x, 0, z, ry, s, () => {
     for (const k of [-1, 1]) b.box(2.3, 0.5, 0.5, PAL.rubber, 0, 0.27, k * 0.75).cyl(0.27, 0.27, 0.52, 8, PAL.metalDark, -0.95, 0.27, k * 0.75, { rx: Math.PI / 2 }).cyl(0.27, 0.27, 0.52, 8, PAL.metalDark, 0.95, 0.27, k * 0.75, { rx: Math.PI / 2 });
-    b.box(2, 0.9, 1.6, PAL.mustard, -0.2, 1.05, 0).box(0.9, 0.95, 0.8, PAL.mustard, 0.2, 1.9, -0.35).box(0.92, 0.55, 0.6, 0x9fd6ea, 0.23, 2, -0.35).box(0.6, 0.6, 1.62, PAL.rubber, -1.1, 1.1, 0);
+    b.box(2, 0.9, 1.6, PAL.mustard, -0.2, 1.05, 0).box(0.9, 0.95, 0.8, PAL.mustard, 0.2, 1.9, -0.35).box(0.92, 0.55, 0.6, DARK, 0.23, 2, -0.35).box(0.6, 0.6, 1.62, PAL.rubber, -1.1, 1.1, 0);
     b.bar(0.7, 1.3, 0.35, 2.3, 3.1, 0.35, 0.17, PAL.mustard, 4).bar(2.3, 3.1, 0.35, 3.3, 1.5, 0.35, 0.13, PAL.mustard, 4).box(0.7, 0.55, 0.75, PAL.metalDark, 3.3, 1.2, 0.35, { rz: 0.4 });
-  }); };
+  }); glass(c, x, z, ry, s, 0.7, 2, -0.35, 0.6, 0.55, Math.PI / 2); };
   ex(-7.2, -14.6, 0.35, 0.95);
   // Dump truck, rails, conveyor, rock piles.
   b.at(7.4, 0, -14.8, -2.75, 0.9, () => {
-    b.box(3.2, 0.3, 1.5, PAL.rubber, 0, 0.7, 0).box(1, 1.2, 1.5, PAL.tomato, 1.2, 1.4, 0).box(0.2, 0.55, 1.3, 0x9fd6ea, 1.72, 1.65, 0).box(2, 0.9, 1.7, PAL.mustard, -0.5, 1.4, 0);
+    b.box(3.2, 0.3, 1.5, PAL.rubber, 0, 0.7, 0).box(1, 1.2, 1.5, PAL.tomato, 1.2, 1.4, 0).box(0.2, 0.55, 1.3, DARK, 1.72, 1.65, 0).box(2, 0.9, 1.7, PAL.mustard, -0.5, 1.4, 0);
     for (const x of [-1, 1.1]) for (const z of [-0.75, 0.75]) b.cyl(0.45, 0.45, 0.35, 9, 0x2b2d33, x, 0.45, z, { rx: Math.PI / 2 });
     for (let i = 0; i < 7; i++) rock(b, -1.1 + r() * 1.3, 1.95, (r() - 0.5) * 1.1, 0.35, PAL.stone, r);
   });
+  glass(c, 7.4, -14.8, -2.75, 0.9, 1.832, 1.65, 0, 1.3, 0.55, Math.PI / 2);
   b.bar(9.5, 0.4, -19, 3.4, 4.6, -21.5, 0.35, PAL.metalDark, 4).bar(3.4, 0, -21.5, 3.4, 4.5, -21.5, 0.12, PAL.mustard).cone(2.4, 2.2, 9, 0xd9b27a, 2.6, 1.1, -21.5, { jitter: 0.06 });
   for (let i = 0; i < 26; i++) { const s = r() > 0.5 ? 1 : -1; rock(b, s * (3.6 + r() * 7), 0.05, -11.5 - r() * 6, 0.16 + r() * 0.5, r() > 0.4 ? 0xc99f68 : PAL.stone, r); }
   for (let i = 0; i < 30; i++) rock(b, (r() - 0.5) * 20, 0, -4 - r() * 9, 0.05 + r() * 0.09, 0xb98d57, r);
@@ -314,11 +340,12 @@ function moon(c: Ctx): void {
     for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI; for (let k = 0; k < 6; k++) { const p = (k / 6) * Math.PI, q = ((k + 1) / 6) * Math.PI, f = (t: number): [number, number, number] => [Math.cos(t) * 2.1 * Math.cos(a), 0.4 + Math.sin(t) * 2.1, Math.cos(t) * 2.1 * Math.sin(a)]; b.bar(...f(p), ...f(q), 0.04, PAL.white, 4); } }
     b.cyl(1.9, 1.9, 0.1, 12, 0x5a3d2a, 0, 0.42, 0).cyl(0.1, 0.14, 0.9, 5, PAL.bark, 0, 0.85, 0).ico(0.75, 1, 0x5fb548, 0, 1.6, 0, { rough: 0.1, jitter: 0.1 }).ico(0.09, 0, PAL.tomato, 0.4, 1.6, 0.6).ico(0.09, 0, PAL.tomato, -0.3, 1.9, 0.58).ico(0.09, 0, PAL.tomato, 0.05, 1.3, 0.72);
   });
-  b.at(7.6, 0, -15.2, -0.5, 1.1, () => {
-    b.cyl(1.2, 1.35, 1.1, 8, PAL.mustard, 0, 1.4, 0, { jitter: 0.08 }).cyl(0.7, 1.1, 1, 8, PAL.white, 0, 2.45, 0).cyl(0.3, 0.3, 0.1, 10, 0x9fd6ea, 0, 2.5, 0.92, { rx: 1.2 }).cone(0.55, 0.7, 8, PAL.metalDark, 0, 0.75, 0);
+  b.at(7.6, 0, -15.2, -0.9, 1.1, () => {
+    b.cyl(1.2, 1.35, 1.1, 8, PAL.mustard, 0, 1.4, 0, { jitter: 0.08 }).cyl(0.7, 1.1, 1, 8, PAL.white, 0, 2.45, 0).cyl(0.36, 0.36, 0.08, 12, PAL.metal, 0, 2.5, 0.92, { rx: 1.2 }).cyl(0.3, 0.3, 0.1, 12, DARK, 0, 2.5, 0.92, { rx: 1.2 }).cone(0.55, 0.7, 8, PAL.metalDark, 0, 0.75, 0);
     for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + 0.78; b.bar(Math.cos(a), 1.3, Math.sin(a), Math.cos(a) * 1.9, 0.05, Math.sin(a) * 1.9, 0.07, PAL.metal).cyl(0.28, 0.3, 0.08, 8, PAL.metal, Math.cos(a) * 1.9, 0.04, Math.sin(a) * 1.9); }
     b.bar(0.4, 2.9, 0, 0.8, 3.9, 0, 0.03, PAL.metal).ico(0.1, 0, PAL.tomato, 0.8, 3.95, 0);
   });
+  glass(c, 7.6, -15.2, -0.9, 1.1, 0, 2.5 + 0.056 * Math.cos(1.2), 0.92 + 0.056 * Math.sin(1.2), 0.3, 0.3, 0, 1.2 - Math.PI / 2, true);
   b.bar(4.4, 0, -13, 4.4, 2.2, -13, 0.035, PAL.white).box(0.95, 0.58, 0.03, PAL.cobalt, 4.9, 1.9, -13).cone(0.12, 0.28, 6, PAL.tomato, 4.9, 2.02, -12.96).ico(0.09, 1, PAL.white, 4.9, 1.82, -12.96);
   for (let i = 0; i < 40; i++) { const s = r() > 0.5 ? 1 : -1; rock(b, s * (2 + r() * 10), 0, -5 - r() * 14, 0.08 + r() * 0.26, r() > 0.5 ? 0x8d909d : 0xb7bac5, r); }
   for (let i = 0; i < 12; i++) b.cone(4 + r() * 5, 5 + r() * 8, 6, 0x7f8290, -60 + i * 11 + r() * 4, 1, -70 - r() * 8, { jitter: 0.07, ry: r() * 3 });
@@ -346,11 +373,11 @@ const BUILD: Record<ZoneId, (c: Ctx) => void> = { backyard, fair, quarry, boardw
 export function buildZone(id: ZoneId, mat: THREE.Material): Zone {
   const look = LOOKS[id], g = new THREE.Group(), own: { dispose(): void }[] = [], moves: Move[] = [];
   const c: Ctx = {
-    b: new Builder(rng32(11)), g, mat, moves, own,
+    b: new Builder(rng32(11)), g, mat, moves, own, props: [], near: null,
     mesh(b, shadow = true, own2 = mat) { const geo = b.build(), m = new THREE.Mesh(geo, own2); m.castShadow = shadow; m.receiveShadow = shadow; g.add(m); own.push(geo); return m; },
   };
   BUILD[id](c);
-  const ground = c.mesh(c.b);
+  const ground = c.mesh(c.b), near = c.near ? c.mesh(c.near) : null;
   ground.matrixAutoUpdate = false;
   // Sky dome: three-stop gradient on vertices.
   const sky = new THREE.SphereGeometry(170, 24, 24), p = sky.getAttribute('position'), col = new Float32Array(p.count * 3);
@@ -365,7 +392,7 @@ export function buildZone(id: ZoneId, mat: THREE.Material): Zone {
   const dome = new THREE.Mesh(sky, sm); dome.renderOrder = -10; dome.frustumCulled = false; g.add(dome); own.push(sky, sm);
   let last = 0;
   return {
-    look, group: g,
+    look, group: g, props: c.props, near,
     update(t, calm) { last = calm ? 0 : t; for (const m of moves) m(last); },
     dispose() { g.removeFromParent(); for (const o of own) o.dispose(); },
   };

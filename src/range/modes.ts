@@ -1,11 +1,11 @@
 import type * as THREE from 'three';
-import type { DrillDef, DrillResult, RangeApi } from '../core/types';
+import type { DrillDef, DrillResult, GoldenReward, RangeApi, YardPlan } from '../core/types';
 import { BOOTH_Z, SHELF_Y, WING, gridX } from './booth';
-import { PLATE_DROP } from './geo';
+import { COIN_R, PLATE_DROP } from './geo';
 import type { FloatStyle, Hud } from './hud';
 import { BALLOON, CAPS, DUCK, FULL, QUICK, SIX, Wander, balloonRate, balloonSpeed, capPoints, clamp, plateQuality, quickDelays, quickPoints, speedQuality, type Region } from './scoring';
 import type { Hit, Target, Targets } from './targets';
-import { LINE_Y, LINE_Z, POSTS, RAIL_Y, RAIL_Z } from './world';
+import { LINE_Y, LINE_Z, POSTS, RAIL_Y, RAIL_Z, type Perch } from './world';
 
 /** What a mode may ask of the range. */
 export interface Stage {
@@ -19,7 +19,22 @@ export interface Stage {
   /** Sound, crumple, shards, hitmarker, floating text; removes the target. */
   kill(h: Hit, strong: boolean, text: string, style?: FloatStyle): void;
   /** Balloon burst. */
-  burst(t: Target, text: string): void;
+  burst(t: Target, text: string | GoldenReward): void;
+  /** Room for the balloon at depth z: clear of the UI and above the cans. `edge` and `top` are just out of sight. */
+  sky(z: number): { x0: number; x1: number; y0: number; y1: number; edge: number; top: number };
+  perches(): readonly Perch[];
+  /** On screen, clear of the UI, not touching another target and with nothing in front of it. */
+  inView(x: number, y: number, z: number, r: number): boolean;
+  eye(): THREE.Vector3;
+  /** A coin has jumped: a streak from the old spot to the new one, so the eye can follow. */
+  leap(from: THREE.Vector3, t: Target): void;
+  /** A coin's chase is over. `caught` when the last shot was a hit. */
+  chased(at: THREE.Vector3, tier: 1 | 2 | 3, chain: number, caught: boolean): void;
+  tailwind(seconds: number): void;
+  /** A target that has just been added to the yard for good: a puff of confetti. */
+  welcome(t: Target): void;
+  /** What the yard held last time anyone looked. Outlives drills, so a target opened during one still gets its entrance. */
+  readonly known: { cans: number; plates: number; balloon: boolean; coin: boolean };
   whiff(text?: string): void;
   /** Drill over: back to free play, then tell the core. */
   finished(r: DrillResult): void;
@@ -30,6 +45,12 @@ export interface Mode {
   update(dt: number): void;
   hit(h: Hit, now: number): void;
   miss(now: number): void;
+  /** Every shot fired, before anyone knows what it hit. */
+  shot(): void;
+  /** The clock stood still for `ms`: nothing that happened before it may count as late. */
+  slip(ms: number): void;
+  /** A single click on a balloon. */
+  tap(): void;
   /** Every frame the trigger is held on tracking duty. `on` is the balloon under the crosshair. */
   hold(dt: number, on: Target | null): void;
   release(): void;
@@ -48,24 +69,27 @@ class Later {
 // ---------- Open-yard placement, shared by free play and Full Yard ----------
 function placeCan(s: Stage): Target {
   const X = s.spread(), cans = s.targets.live.filter((t) => t.kind === 'can');
-  const posts = POSTS.filter((p) => Math.abs(p.x) < X * 1.12 && !cans.some((c) => c.mesh.position.z < RAIL_Z - 0.5 && Math.sign(c.mesh.position.x) === Math.sign(p.x)));
+  const coins = s.targets.live.filter((t) => t.kind === 'coin').map((t) => t.mesh.position);
+  const posts = POSTS.filter((p) => Math.abs(p.x) < X * 1.12 && !coins.some((c) => Math.abs((c.x * p.z) / c.z - p.x) < 0.55) && !cans.some((c) => c.mesh.position.z < RAIL_Z - 0.5 && Math.sign(c.mesh.position.x) === Math.sign(p.x)));
   if (posts.length && Math.random() < 0.3) { const p = pick(posts); return s.targets.spawn('can', p.x, p.y, p.z); }
   let bx = 0, bd = -1;
   for (let i = 0; i < 14; i++) {
-    const x = rand(-X, X), d = Math.min(9, ...cans.filter((c) => c.mesh.position.z > RAIL_Z - 0.5).map((c) => Math.abs(c.mesh.position.x - x)));
+    const x = rand(-X, X), d = Math.min(9, ...cans.filter((c) => c.mesh.position.z > RAIL_Z - 0.5).map((c) => Math.abs(c.mesh.position.x - x)), ...coins.filter((c) => 1.7 + ((c.y - 1.7) * RAIL_Z) / c.z < 2.1).map((c) => Math.abs((c.x * RAIL_Z) / c.z - x) * 1.7));
     if (d > bd) { bd = d; bx = x; }
     if (d > 1.1 && i > 2) break;
   }
   return s.targets.spawn('can', bx, RAIL_Y, RAIL_Z);
 }
-function placePlate(s: Stage): Target {
-  const X = Math.min(s.spread() * 1.02, 3.7), others = s.targets.live.filter((t) => t.kind === 'plate').map((t) => t.mesh.position.x);
-  let x = 0;
-  for (let i = 0; i < 12; i++) { x = rand(-X, X); if (others.every((o) => Math.abs(o - x) > 1.3)) break; }
+function placePlate(s: Stage, at?: number): Target {
+  const X = Math.min(s.spread() * 1.02, 3.7), others = s.targets.live.filter((t) => t.kind === 'plate' || (t.kind === 'coin' && t.mesh.position.y > 1.7)).map((t) => (t.mesh.position.x * LINE_Z) / t.mesh.position.z);
+  let x = at ?? 0;
+  if (at === undefined) for (let i = 0; i < 12; i++) { x = rand(-X, X); if (others.every((o) => Math.abs(o - x) > 1.3)) break; }
   const calm = s.calm();
-  return s.targets.spawn('plate', x, LINE_Y - PLATE_DROP, LINE_Z, {
+  const p = s.targets.spawn('plate', x, LINE_Y - PLATE_DROP, LINE_Z, {
     move: (t) => { const a = calm ? 0 : Math.sin(t.age * 1.7 + t.phase) * (0.07 + 0.25 * Math.exp(-t.age * 2)); t.mesh.position.set(x + Math.sin(a) * PLATE_DROP, LINE_Y - Math.cos(a) * PLATE_DROP, LINE_Z); t.mesh.rotation.z = a; },
   });
+  p.hang = x;
+  return p;
 }
 function placeBalloon(s: Stage, speed: number): Target {
   const X = s.spread() * 1.15, w = new Wander(rand(-X * 0.8, X * 0.8), 2.6, Math.random);
@@ -75,48 +99,220 @@ function placeBalloon(s: Stage, speed: number): Target {
   });
 }
 
+// ---------- Free play: a fuller yard ----------
+/** A spot in -X..X about `room` from its neighbours, trying the roomiest first. Gaps are split evenly, so space is never wasted and a full row fits. null when nothing fits. */
+function gap(X: number, taken: readonly number[], rooms: readonly number[]): number | null {
+  for (const m of rooms) {
+    const at = [-X - m, ...taken.filter((t) => Math.abs(t) < X + m).sort((a, b) => a - b), X + m], free: number[] = [];
+    for (let i = 1; i < at.length; i++) { const a = at[i - 1]!, L = at[i]! - a, k = Math.floor(L / m + 0.08) - 1; for (let j = 1; j <= k; j++) free.push(a + (L * j) / (k + 1)); }
+    if (free.length) return clamp(pick(free) + rand(-0.05, 0.05) * m, -X, X);
+  }
+  return null;
+}
+/** A crowded row uses set places, one more than it needs, so there is always room for the next one. */
+function place(X: number, taken: readonly number[], places: number, room: number): number | null {
+  const free: number[] = [];
+  for (let i = 0; i < places; i++) { const x = -X + (2 * X * i) / (places - 1); if (taken.every((t) => Math.abs(t - x) > room)) free.push(x); }
+  return free.length ? clamp(pick(free) + rand(-0.04, 0.04), -X, X) : null;
+}
+/** The opening yard places cans as the drills do. A fuller one packs them, and keeps the posts clear of bullseyes hanging in front. */
+function addCan(s: Stage, plan: YardPlan): Target | null {
+  if (plan.cans <= 4 && plan.plates <= 2) return placeCan(s);
+  const X = s.spread(), at = (k: Target['kind']): THREE.Vector3[] => s.targets.live.filter((t) => t.kind === k).map((t) => t.mesh.position), cans = at('can'), coins = at('coin'), plates = at('plate');
+  const posts = POSTS.filter((p) => Math.abs(p.x) < X * 1.12 && !coins.some((c) => Math.abs((c.x * p.z) / c.z - p.x) < 0.55) && !plates.some((c) => Math.abs((c.x * p.z) / c.z - p.x) < 0.78) && !cans.some((c) => c.z < RAIL_Z - 0.5 && Math.sign(c.x) === Math.sign(p.x)));
+  const post = (): Target => { const p = pick(posts); return s.targets.spawn('can', p.x, p.y, p.z); };
+  if (posts.length && Math.random() < 0.4) return post();
+  const taken = [...cans.filter((c) => c.z > RAIL_Z - 0.5).map((c) => c.x), ...coins.filter((c) => 1.7 + ((c.y - 1.7) * RAIL_Z) / c.z < 2.1).map((c) => (c.x * RAIL_Z) / c.z)];
+  const x = (plan.cans > 5 ? place(X, taken, plan.cans, 0.7) : null) ?? gap(X, taken, [1.05, 0.85, 0.68]);
+  return x !== null ? s.targets.spawn('can', x, RAIL_Y, RAIL_Z) : posts.length ? post() : null;
+}
+function addPlate(s: Stage, plan: YardPlan): Target | null {
+  if (plan.plates <= 2) return placePlate(s);
+  // No wider than this: beyond it hangs the washing.
+  const X = Math.min(s.spread() * 1.02, 3.5), flat = (t: Target): number => t.kind === 'plate' ? t.hang : (t.mesh.position.x * LINE_Z) / t.mesh.position.z;
+  const hung = s.targets.live.filter((t) => t.kind === 'plate' || (t.kind === 'coin' && t.mesh.position.y > 1.7)).map(flat), posts = s.targets.live.filter((t) => t.kind === 'can' && t.mesh.position.z < RAIL_Z - 0.5).map(flat);
+  const x = (plan.plates > 4 ? place(X, hung, plan.plates + 1, 0.94) : null) ?? gap(X, [...hung, ...posts], [1.2, 1.02]) ?? gap(X, hung, [1.2, 1.02, 0.95]);
+  return x === null ? null : placePlate(s, x);
+}
+
+// ---------- Free play: the balloon ----------
+/** Seconds of water it takes, how long it stays, and how long Tailwind lasts (the core owns the boost; this is only the wind). */
+const FILL = 1.6, STAY = 12, TAILWIND = 12, B_Z = -9.6;
+/** One balloon at a time: drifts in, wanders above the cans, floats off. Fill it with water and it bursts. */
+class Visitor {
+  t: Target | null = null;
+  private next: number; private every: number; private since = 0; private wetAgo = 9; private leaving = false;
+  constructor(private s: Stage) { this.every = s.api.yard().balloonEvery; this.next = Math.min(10, this.every * 0.4); }
+  update(dt: number, every: number): void {
+    const known = this.s.known;
+    if (every && !known.balloon) this.next = 0.3; else if (every < this.every) this.next = Math.min(this.next, every);
+    known.balloon = every > 0; this.every = every;
+    this.since += dt; this.next -= dt; this.wetAgo += dt;
+    const b = this.t;
+    if (!b) { if (every && this.next <= 0) this.arrive(); return; }
+    // It leaks once the water stops. It never empties at once.
+    if (this.wetAgo > 0.25) b.held = Math.max(0, b.held - dt * 0.2);
+    b.fill = Math.min(1, b.held / FILL); b.scale = 1 + 0.42 * b.fill;
+  }
+  arrive(): void {
+    const s = this.s, a = s.sky(B_Z), side = a.x0 > -a.x1 * 0.8 || Math.random() < 0.5 ? 1 : -1, cx = (a.x0 + a.x1) / 2, hw = (a.x1 - a.x0) / 2;
+    const w = new Wander(0, (a.y0 + a.y1) / 2, Math.random); let x = side * (a.edge + 0.9), y = a.y0 + (a.y1 - a.y0) * Math.random(), vx = -side * (a.edge > 8 ? 4.25 : 3), vy = 0;
+    this.since = 0; this.leaving = false; this.next = (this.every || 25) * rand(0.8, 1.2); this.wetAgo = 9; let inside = false;
+    s.api.sfx.play('whoosh', { volume: 0.4, pan: side * 0.6 });
+    this.t = s.targets.spawn('balloon', x, y, B_Z, { pop: 0.2, variant: Math.floor(Math.random() * 4),
+      move: (t, dt) => {
+        if (this.since > STAY && (this.wetAgo > 0.6 || this.since > STAY + 5)) this.leaving = true;
+        if (this.leaving) { vy += dt * 2.6; vx *= Math.exp(-dt); x += vx * dt; y += vy * dt; if (y > a.top + 1.4) { this.gone(); return; } }
+        else if (!inside) { x += vx * dt; y += Math.sin(t.age * 3) * 0.3 * dt; if (Math.abs(x - cx) < hw * 0.8) { inside = true; w.x = x - cx; w.y = y; w.vx = vx; } }
+        else { w.step(dt, 1.25 * (1.25 + 1.5 * t.fill + t.wob), { x: hw, y0: a.y0, y1: a.y1 }); x = cx + w.x; y = w.y; vx = w.vx; vy = w.vy; }
+        t.mesh.position.set(x, y, B_Z); t.mesh.rotation.z = -vx * 0.09 + Math.sin(t.age * 2.2) * 0.05;
+      } });
+    this.t.wob = 0.12;
+  }
+  private gone(): void { if (this.t) this.s.targets.release(this.t); this.t = null; this.rest(); }
+  /** Never straight after the last one, even when they come thick and fast. */
+  private rest(): void { this.next = Math.max(Math.min(8, this.every * 0.32), this.next); }
+  /** One click: a squirt's worth. Clicks alone can never burst it. */
+  tap(): void { if (this.t) { this.wetAgo = 0; this.t.held = Math.max(this.t.held, Math.min(FILL * 0.95, this.t.held + 0.1)); } }
+  soak(dt: number): boolean {
+    const b = this.t!; this.wetAgo = 0; b.held += dt; b.wob = Math.max(b.wob, 0.03); b.fill = Math.min(1, b.held / FILL);
+    return b.held >= FILL;
+  }
+  popped(): void { this.t = null; this.rest(); }
+}
+
+// ---------- Free play: the coin chase ----------
+const DEG = Math.PI / 180, HOP = 0.1;
+/** One coin at a time. Hit it and it turns up somewhere else; its time runs across all its jumps, and every shot costs some. */
+class Mint {
+  t: Target | null = null; chain = 0; life = 0;
+  private next = 1.5; private every = 0; private full = 1; private tier: 1 | 2 | 3 = 1; private hop = 0; private hopping = false; private from: THREE.Vector3 | null = null; private recent: string[] = [];
+  constructor(private s: Stage) {}
+  update(dt: number, plan: Readonly<YardPlan>): void {
+    const s = this.s, best = plan.coinTier;
+    if (this.hopping) {
+      this.hop -= dt; if (this.hop > 0) return;
+      // Nowhere to go for this long is not the player's fault: the chase ends as it would have on time.
+      if (this.land()) this.hopping = false; else if (this.hop < -0.4) this.end(true);
+      return;
+    }
+    if (this.t) { this.life -= dt; if (this.life <= 0) this.end(false); else this.show(); return; }
+    if (!best) { this.next = 0.3; s.known.coin = false; return; }
+    if (!s.known.coin) { s.known.coin = true; this.next = 0.3; } else if (plan.coinEvery < this.every) this.next = Math.min(this.next, plan.coinEvery);
+    this.every = plan.coinEvery; this.next -= dt;
+    if (this.next > 0) return;
+    const r = Math.random();
+    if (!this.start(best === 1 ? 1 : best === 2 ? (r < 0.6 ? 1 : 2) : r < 0.5 ? 1 : r < 0.85 ? 2 : 3)) this.next = 0.5;
+  }
+  start(tier: 1 | 2 | 3): Target | null {
+    this.drop();
+    this.tier = tier; this.chain = 0; this.from = null; this.full = this.life = this.s.api.yard().coinSeconds;
+    if (this.land()) this.s.api.sfx.play('plink', { volume: 0.2, pitch: 1.9 + tier * 0.2 });
+    return this.t;
+  }
+  shot(): void { if (this.t) this.life -= this.s.api.yard().coinShot; }
+  hit(h: Hit, text: string): void {
+    this.chain++; h.target.chain = this.chain; this.from = h.target.mesh.position.clone();
+    this.s.kill(h, true, text, 'crit'); this.t = null; this.s.hud.chase(null);
+    if (this.life <= 0) this.end(true); else { this.hop = HOP; this.hopping = true; }
+  }
+  /** Gone without a word: a drill is starting. */
+  drop(): void { if (this.t) this.s.targets.release(this.t); this.t = null; this.hopping = false; this.s.hud.chase(null); }
+  /** The scenery changed under it. */
+  moved(): void { if (!this.t) return; this.s.targets.release(this.t); this.t = null; this.from = null; this.hop = 0; this.hopping = true; }
+  private show(): void { this.s.hud.chase({ p: this.t!.mesh.position, r: COIN_R[this.tier] * this.t!.scale, left: this.life / this.full, chain: this.chain }); }
+  private end(caught: boolean): void {
+    const at = this.t?.mesh.position.clone() ?? this.from;
+    this.drop(); this.next = this.every * rand(0.8, 1.2);
+    if (at) this.s.chased(at, this.tier, this.chain, caught);
+  }
+  /** Somewhere to stand: a new aim, but never more than a fair flick away. Mid-air when the furniture is taken. */
+  private land(): boolean {
+    const s = this.s, eye = s.eye(), from = this.from?.clone().sub(eye).normalize(), all = [...s.perches()];
+    for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j]!, all[i]!]; }
+    const v = eye.clone(), turn = (x: number, y: number, z: number): number => from ? Math.acos(clamp(v.set(x, y, z).sub(eye).normalize().dot(from), -1, 1)) / DEG : 15;
+    const put = (x: number, y: number, z: number, near: number, far: number, stand: boolean): boolean => {
+      // Scaled with depth, so a tier is the same size on screen wherever it turns up.
+      const k = Math.hypot(x, z) / 10, r = COIN_R[this.tier] * k, cy = stand ? y + r + 0.01 : y, a = turn(x, cy, z);
+      if (a < near || a > far || !s.inView(x, cy, z, r)) return false;
+      this.t = s.targets.spawn('coin', x, cy, z, { variant: this.tier, scale: k, pop: 0.08, faceCam: eye });
+      if (this.from) s.leap(this.from, this.t);
+      this.show(); return true;
+    };
+    for (const [keep, near, far] of [[4, 8, 30], [1, 6, 34]] as const) for (const p of all) {
+      const key = `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+      if (!this.recent.slice(-keep).includes(key) && put(p[0], p[1], p[2], near, far, true)) { this.recent.push(key); if (this.recent.length > 4) this.recent.shift(); return true; }
+    }
+    for (let i = 0; i < 12; i++) if (put(rand(-5.5, 5.5), rand(1.5, 4.6), -9.8, 7, 34, false)) return true;
+    return false;
+  }
+}
+
 // ---------- Free play ----------
 export class FreePlay implements Mode {
-  readonly open = true;
-  private later = new Later(); private lastKill = 0;
-  constructor(private s: Stage) {
-    for (let i = 0; i < 4; i++) this.later.add(i * 0.09, () => placeCan(s));
-    this.later.add(0.2, () => placePlate(s)); this.later.add(0.35, () => placePlate(s));
-    this.later.add(0.6, () => placeBalloon(s, 1.1));
+  readonly open = true; readonly visitor: Visitor; readonly mint: Mint;
+  shot(): void { this.mint.shot(); }
+  slip(ms: number): void { this.lastKill += ms; }
+  private later = new Later(); private lastKill = 0; private due = { can: 0, plate: 0 }; private first = true;
+  constructor(private s: Stage) { this.visitor = new Visitor(s); this.mint = new Mint(s); }
+  update(dt: number): void {
+    const s = this.s, plan = s.api.yard();
+    this.later.step(dt); this.fill('can', plan.cans, s.known.cans); this.fill('plate', plan.plates, s.known.plates);
+    s.known.cans = plan.cans; s.known.plates = plan.plates; this.first = false;
+    this.visitor.update(dt, plan.balloonEvery); this.mint.update(dt, plan);
   }
-  update(dt: number): void { this.later.step(dt); }
+  /** Keeps `want` of them up. Extras are left to be shot; new ones make an entrance. */
+  private fill(kind: 'can' | 'plate', want: number, had: number): void {
+    const s = this.s, live = (): number => s.targets.live.reduce((n, t) => n + (t.kind === kind ? 1 : 0), 0), lack = want - live() - this.due[kind];
+    for (let i = 0; i < lack; i++) {
+      const fresh = i >= lack - (want - had), delay = fresh ? 0.15 + i * 0.25 : this.first ? i * 0.09 + (kind === 'plate' ? 0.2 : 0) : kind === 'can' ? rand(0.25, 0.6) : rand(0.5, 1);
+      this.due[kind]++;
+      this.later.add(delay, () => {
+        this.due[kind]--; const plan = s.api.yard();
+        if (live() >= (kind === 'can' ? plan.cans : plan.plates)) return;
+        const t = kind === 'can' ? addCan(s, plan) : addPlate(s, plan);
+        if (t && fresh) s.welcome(t);
+      });
+    }
+  }
   hit(h: Hit, now: number): void {
     const s = this.s, t = h.target, sec = Math.max(0, now - Math.max(t.born, this.lastKill)) / 1000;
     this.lastKill = now;
-    if (t.kind === 'plate') {
-      const q = plateQuality(Math.hypot(h.ox, h.oy)), r = s.api.hit({ kind: 'precision', quality: q, reactionMs: sec * 1000 });
-      s.kill(h, q >= 0.85, r.text, r.crit ? 'crit' : ''); this.later.add(rand(0.5, 1), () => placePlate(s));
+    if (t.kind === 'coin') {
+      const r = s.api.hit({ kind: 'precision', quality: plateQuality(Math.hypot(h.ox, h.oy)), reactionMs: Math.max(0, now - t.born), target: 'coin', coin: t.tier });
+      this.mint.hit(h, r.text);
+    } else if (t.kind === 'plate') {
+      const q = plateQuality(Math.hypot(h.ox, h.oy)), r = s.api.hit({ kind: 'precision', quality: q, reactionMs: sec * 1000, target: 'plate' });
+      s.kill(h, q >= 0.85, r.text, r.crit ? 'crit' : '');
     } else {
-      const r = s.api.hit({ kind: t.skill, quality: speedQuality(sec), reactionMs: sec * 1000 });
-      s.kill(h, r.crit, r.text, r.crit ? 'crit' : ''); this.later.add(rand(0.25, 0.6), () => placeCan(s));
+      const r = s.api.hit({ kind: t.skill, quality: speedQuality(sec), reactionMs: sec * 1000, target: 'can' });
+      s.kill(h, r.crit, r.text, r.crit ? 'crit' : '');
     }
   }
-  miss(): void { this.s.api.miss(); this.s.whiff(); }
+  /** Before the first can there is nothing to miss: shots only knock on the fence. */
+  miss(): void { if (this.s.api.yard().cans) this.s.api.miss(); this.s.whiff(); }
+  tap(): void { this.visitor.tap(); }
   hold(dt: number, on: Target | null): void {
-    const s = this.s, b = s.targets.live.find((t) => t.kind === 'balloon');
+    const s = this.s, b = this.visitor.t;
     if (!b) { s.hud.hold(0); return; }
     const r = s.api.track(dt, on !== null);
     if (r) s.hud.float(b.mesh.position, r.text, r.crit ? 'crit' : 'sub', 0.6, rand(-14, 14));
-    b.held = on ? b.held + dt : Math.max(0, b.held - dt * 0.4);
-    b.scale = 1.15 * (1 + 0.2 * Math.min(1, b.held / 1.6)); s.hud.hold(Math.min(1, b.held / 1.6));
-    if (b.held >= 1.6) {
-      const w = s.api.hit({ kind: 'tracking', quality: 1 });
-      s.burst(b, w.text); s.hud.hold(0); this.lastKill = performance.now(); this.later.add(rand(0.9, 1.6), () => placeBalloon(s, rand(0.9, 1.7)));
+    if (on && this.visitor.soak(dt)) {
+      this.visitor.popped(); s.burst(b, s.api.balloon()); s.tailwind(TAILWIND); s.hud.hold(0); this.lastKill = performance.now();
+      return;
     }
+    s.hud.hold(b.fill);
   }
   release(): void { this.s.hud.hold(0); }
-  end(): void { this.later.clear(); this.s.hud.hold(0); this.s.targets.clear((t) => t.kind === 'golden'); }
+  end(): void { this.later.clear(); this.mint.drop(); this.s.hud.hold(0); this.s.targets.clear((t) => t.kind === 'golden'); }
 }
 
 // ---------- Drills ----------
 type Phase = 'count' | 'run' | 'over';
 export class Drill implements Mode {
   phase: Phase = 'count';
+  shot(): void { /* drills count their own */ }
+  slip(ms: number): void { this.lastKill += ms; }
   /** Set by the range while the mouse still has to be captured. */
   waiting = false;
   private clock = 3.0; private said = 4; private t = 0; private score = 0; private hits = 0; private shots = 0; private streak = 0; private best = 0;
@@ -282,18 +478,19 @@ export class Drill implements Mode {
     if (this.def.id === 'balloon') {
       if (!on) { this.run = 0; return; }
       const u = clamp(this.t / this.def.seconds, 0, 1);
-      this.onTime += dt; this.run += dt; this.best = Math.max(this.best, this.run);
+      b.wob = Math.max(b.wob, 0.02); this.onTime += dt; this.run += dt; this.best = Math.max(this.best, this.run);
       this.acc += balloonRate(u) * dt; const n = Math.floor(this.acc); this.acc -= n; this.score += n; this.held += dt;
       if (this.held >= 1) { this.held -= 1; this.hits++; this.shots++; s.hud.float(b.mesh.position, `+${Math.round(balloonRate(u))}`, 'sub', 0.6); }
       return;
     }
-    b.held = on ? b.held + dt : Math.max(0, b.held - dt * 0.4); b.scale = 1.15 * (1 + 0.2 * Math.min(1, b.held / FULL.holdFor)); s.hud.hold(Math.min(1, b.held / FULL.holdFor));
+    b.held = on ? b.held + dt : Math.max(0, b.held - dt * 0.4); b.scale = 1.15 * (1 + 0.2 * Math.min(1, b.held / FULL.holdFor)); b.fill = Math.min(1, b.held / FULL.holdFor); if (on) b.wob = Math.max(b.wob, 0.03); s.hud.hold(Math.min(1, b.held / FULL.holdFor));
     if (b.held >= FULL.holdFor) {
       this.add(FULL.pop); this.hits++; this.shots++; this.streak++; this.best = Math.max(this.best, this.streak); this.lastKill = performance.now();
       s.api.hit({ kind: 'tracking', quality: 1 }); s.burst(b, `+${FULL.pop}`); s.hud.hold(0); this.later.add(0.6, () => placeBalloon(s, rand(1.4, 2.2)));
     }
   }
   private held = 0;
+  tap(): void { /* The squirt is feedback only: drill scoring is all about holding. */ }
   release(): void { this.run = 0; if (this.def.id === 'fullyard') this.s.hud.hold(0); }
   end(): void { this.later.clear(); this.s.hud.hold(0); this.s.hud.drill(null); this.s.hud.banner(null); this.s.targets.clear((t) => t.kind === 'golden'); }
 }

@@ -7,27 +7,46 @@ describe('pacing', () => {
   const r = simulate(PROFILES.find((p) => p.name === 'casual')!, 6, 1);
   const min = (name: string) => r.marks[name]! / 60;
 
-  it('opens quickly', () => {
-    expect(r.marks.helper).toBeLessThan(30);
-    expect(min('upgrade')).toBeLessThan(3);
-    expect(r.marks.drill).toBeLessThan(90);
-    expect(min('fishing')).toBeGreaterThan(5);
+  it('brings the yard in one thing at a time', () => {
+    expect(r.marks.popgun).toBeLessThan(30);
+    expect(r.marks['target:plate']).toBeGreaterThan(60);
+    expect(r.marks['target:plate']).toBeLessThan(150);
+    expect(r.marks.helper! - r.marks['target:plate']!).toBeLessThan(45);
+    expect(min('drill')).toBeGreaterThan(2);
+    expect(min('drill')).toBeLessThan(5);
+    const arrivals = ['target:plate', 'target:balloon', 'target:golden', 'target:coin'].map(min);
+    expect(arrivals).toEqual([...arrivals].sort((a, b) => a - b));
+    expect(min('target:balloon')).toBeLessThan(8);
+    expect(min('target:golden')).toBeLessThan(11);
+    expect(min('target:coin')).toBeGreaterThan(9);
+    expect(min('target:coin')).toBeLessThan(19);
+    expect(min('fishing')).toBeGreaterThan(7);
     expect(min('fishing')).toBeLessThan(14);
+  });
+  it('keeps something within reach', () => {
+    expect(min('l3:can')).toBeLessThan(6);
+    expect(r.yard15).toBeGreaterThanOrEqual(8);
+    expect(r.yard15).toBeLessThanOrEqual(22);
+    expect(r.dry15).toBeLessThan(4 * 60);
     expect(r.gap1).toBeLessThan(8 * 60);
     expect(r.gap3).toBeLessThan(13 * 60);
   });
   it('offers the first road trip after about an hour and a quarter', () => {
-    expect(r.trips[0]!.at / 60).toBeGreaterThan(60);
-    expect(r.trips[0]!.at / 60).toBeLessThan(110);
-    expect(r.trips[0]!.gain).toBeGreaterThanOrEqual(6);
+    expect(r.trips[0]!.at / 60).toBeGreaterThan(62);
+    expect(r.trips[0]!.at / 60).toBeLessThan(100);
+    expect(r.trips[0]!.gain).toBeGreaterThanOrEqual(5);
     expect(r.trips[0]!.gain).toBeLessThanOrEqual(10);
   });
-  it('keeps any one source of tin under half, and each active one worth doing', () => {
+  it('stays an idle game that rewards playing', () => {
     const total = Object.values(r.split).reduce((a, b) => a + b, 0);
-    for (const k of ['shots', 'drills', 'quests', 'golden'] as const) {
-      expect(r.split[k] / total, k).toBeGreaterThan(0.05);
-      expect(r.split[k] / total, k).toBeLessThan(0.5);
+    // Flow is what aiming adds to the helpers' own tin.
+    expect((r.split.helpers + r.split.flow) / total).toBeGreaterThan(0.35);
+    for (const k of ['drills', 'quests', 'golden', 'balloons'] as const) {
+      expect(r.split[k] / total, k).toBeGreaterThan(0.03);
+      expect(r.split[k] / total, k).toBeLessThan(0.4);
     }
+    // One seed of a noisy measure: the table in docs/ECONOMY.md has the medians.
+    for (const [h, x] of Object.entries(r.ratio)) { expect(x, `${h} h`).toBeGreaterThan(1.5); expect(x, `${h} h`).toBeLessThan(15); }
   });
   it('has to-do and achievement entries that are unique', () => {
     expect(new Set(TODOS.map((t) => t.text)).size).toBe(TODOS.length);

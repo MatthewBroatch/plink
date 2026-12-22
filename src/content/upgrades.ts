@@ -8,7 +8,9 @@ export type Effect =
   | { t: 'shotPct'; add: number }
   | { t: 'crit'; add: number }
   | { t: 'flowMax'; add: number }
-  | { t: 'flowHold'; add: number };
+  | { t: 'flowHold'; add: number }
+  /** Raises the most a hit streak can add to a hit. */
+  | { t: 'streak'; add: number };
 export interface UpgradeDef { id: string; name: string; blurb: string; cost: number; fx: Effect; show(s: GameState): boolean }
 
 const NAMES: Record<string, [string, string, string]> = {
@@ -32,19 +34,22 @@ const perHelper: UpgradeDef[] = HELPERS.flatMap((h) => TIERS.map((t, i) => ({
 })));
 
 const active: [string, string, string, number, Effect][] = [
-  ['pct1', 'Good Eye', 'Your hits take half as much again of what helpers earn.', 400, { t: 'shotPct', add: 0.0015 }],
-  ['shot1', 'Steel Ball Bearings', 'Your shots pay double.', 900, { t: 'shot', x: 2 }],
+  ['pct1', 'Good Eye', 'Your hits take a third as much again of what helpers earn.', 400, { t: 'shotPct', add: 0.001 }],
+  ['shot1', 'Steel Ball Bearings', 'Your shots pay 60% more.', 900, { t: 'shot', x: 1.6 }],
+  ['streak1', 'Hot Streak', 'Every hit in a row pays more, up to 30%. Fast, clean hits build it quicker. One miss and it is gone.', 2_000, { t: 'streak', add: 0.3 }],
   ['flow1', 'Humming', 'Flow can climb 0.15x higher.', 6_000, { t: 'flowMax', add: 0.15 }],
   ['all1', 'Longer Fence', 'All tin up 25%.', 25_000, { t: 'all', x: 1.25 }],
   ['crit1', 'Sweet Spot', 'Crit chance up 3 points.', 60_000, { t: 'crit', add: 0.03 }],
-  ['pct2', 'Keen Eye', 'Your hits take a bigger cut of what helpers earn.', 250_000, { t: 'shotPct', add: 0.0015 }],
+  ['pct2', 'Keen Eye', 'Your hits take a bigger cut of what helpers earn.', 250_000, { t: 'shotPct', add: 0.001 }],
   ['hold1', 'Deep Breath', 'Flow drains 30% slower.', 900_000, { t: 'flowHold', add: 0.3 }],
   ['all2', 'Recycling Contract', 'All tin up 50%.', 6e6, { t: 'all', x: 1.5 }],
-  ['shot2', 'Hollow Whistlers', 'Your shots pay half as much again.', 2e7, { t: 'shot', x: 1.5 }],
-  ['pct3', 'Eagle Eye', 'Your hits take a much bigger cut of what helpers earn.', 1e8, { t: 'shotPct', add: 0.002 }],
+  ['streak2', 'On a Roll', 'A streak can now add up to 40%.', 8e6, { t: 'streak', add: 0.1 }],
+  ['shot2', 'Hollow Whistlers', 'Your shots pay a quarter as much again.', 2e7, { t: 'shot', x: 1.25 }],
+  ['pct3', 'Eagle Eye', 'Your hits take a bigger cut again of what helpers earn.', 1e8, { t: 'shotPct', add: 0.001 }],
   ['flow2', 'The Zone', 'Flow can climb 0.2x higher.', 6e8, { t: 'flowMax', add: 0.2 }],
   ['all3', 'Smelting Rights', 'All tin doubled.', 2e9, { t: 'all', x: 2 }],
-  ['crit2', 'Dead Centre', 'Crit chance up 5 points.', 4e10, { t: 'crit', add: 0.05 }],
+  ['streak3', 'Untouchable', 'A streak can now add up to 55%.', 2e10, { t: 'streak', add: 0.15 }],
+  ['crit2', 'Dead Centre', 'Crit chance up 3 points.', 4e10, { t: 'crit', add: 0.03 }],
   ['all4', 'Tin Standard', 'The currency is you now. All tin doubled.', 1.5e12, { t: 'all', x: 2 }],
   ['all5', 'Heavy Metal', 'All tin tripled.', 1e14, { t: 'all', x: 3 }],
   ['all6', 'Periodic Table', 'All tin tripled.', 2e16, { t: 'all', x: 3 }],

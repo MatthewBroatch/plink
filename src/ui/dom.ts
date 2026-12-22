@@ -38,6 +38,17 @@ export class View {
     this.watch(() => Math.round(Math.max(0, Math.min(1, get())) * 1000) / 1000, (v) => { i.style.transform = `scaleX(${v})`; });
     return e;
   }
+  /** A part that rebuilds alone when `key` changes, and hides when it is empty. */
+  block(spec: string, key: () => string, build: () => Kid[]) {
+    const e = h(spec); let mine: (() => void)[] = [];
+    this.watch(key, (k) => {
+      const outer = this.live; this.live = [];
+      e.hidden = !k; e.replaceChildren(...(k ? build() : []).filter((x): x is Node | string => !!x));
+      mine = this.live; this.live = outer;
+    });
+    this.live.push(() => { for (const f of mine) f(); });
+    return e;
+  }
   update() {
     const s = this.getSig();
     if (s !== this.sig) {

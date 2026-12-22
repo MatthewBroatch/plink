@@ -8,52 +8,90 @@ import { HELPER, HELPERS } from '../content/helpers';
 import { UPGRADE } from '../content/upgrades';
 import { DRILLS } from '../content/drills';
 import { COLLECTIBLES } from '../content/collectibles';
-import { DRILL_UNLOCK, PERKS, QUEST_DEFS, RES_NAMES, SHED, SKILLS, ZONES } from '../content/meta';
+import { DRILL_UNLOCK, PERKS, QUEST_DEFS, RES_NAMES, SHED, SKILLS, TUNE, ZONES } from '../content/meta';
 import { ACHIEVEMENTS, TODOS } from '../content/goals';
-import { GEAR, HELPER_ICONS, RES_ICONS, RIBBON, RIG_ICON, TAB_ICONS, TICKET, TIN } from './icons';
+import { TARGETS, TARGET_STEPS } from '../content/targets';
+import { GUN_LOOKS } from '../content/gun';
+import { reveal } from '../content/reveal';
+import { TIPS, gateProgress, nextUp, waiting, type GuideEntry } from '../content/guide';
+import { GEAR, HELPER_ICONS, RES_ICONS, RIBBON, RIG_ICON, TWIG_ICON, TAB_ICONS, TARGET_ICONS, TICKET, TIN } from './icons';
 import { View, h, svg } from './dom';
 
 export interface Actions {
   startDrill(d: DrillDef): void;
   startQuest(id: QuestId, practice: boolean): void;
   settingsChanged(): void;
+  /** The player's mouse goes to a dialog, and comes back after it if they were aiming. */
+  lendMouse(): void;
+  returnMouse(): void;
+  /** Back to the yard: aim again. */
+  takeMouse(): void;
   importSave(code: string): void;
   wipe(): void;
 }
 type Tab = keyof typeof TAB_ICONS;
 const TABS: { id: Tab; name: string }[] = [
-  { id: 'shop', name: 'Shop' }, { id: 'drills', name: 'Drills' }, { id: 'quests', name: 'Quests' },
+  { id: 'yard', name: 'Yard' }, { id: 'shop', name: 'Helpers' }, { id: 'drills', name: 'Drills' }, { id: 'quests', name: 'Quests' },
   { id: 'shed', name: 'Shed' }, { id: 'trip', name: 'Trip' }, { id: 'almanac', name: 'Almanac' },
 ];
 const RES: Resource[] = ['fish', 'mulch', 'glow', 'chalk'];
 
 export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions) {
   const s = () => game.s;
-  let tab: Tab = 'shop', amount: 1 | 10 | 100 | 0 = 1;
+  let tab: Tab = 'yard', amount: 1 | 10 | 100 | 0 = 1;
+
+  let rv = reveal(game);
+  const tabOpen = (t: Tab) => ({ yard: rv.shop, shop: rv.helpers, drills: rv.drills, quests: rv.quests, shed: rv.shed, trip: rv.trip, almanac: rv.almanac })[t];
 
   // ---------- Frame ----------
   const range = h('div.range'), quest = h('div.quest', { hidden: true });
   const toasts = h('div.toasts', { role: 'status', 'aria-live': 'polite' });
   const modalHost = h('div.modals');
   const tin = h('strong.tin-n');
-  const hud = new View('div.hud', () => s().buffs.map((b) => b.id).join() + s().todo, (v) => {
+  const ready = () => { const t = TODOS[s().todo]; return !t?.ready || t.ready(game); };
+  const streakPlate = (v: View) => {
+    const e = h('div.flow.streak', { title: 'Hits in a row. Each one pays more. A miss resets it.' }, h('span', null, 'Streak'),
+      v.bar('b.bar', () => (game.streakMult() - 1) / game.mods().streak), v.text('strong', () => `${game.streak}`), v.text('span', () => `+${pct(game.streakMult() - 1)}`));
+    v.watch(() => game.streakMult() - 1 >= game.mods().streak, (full) => { e.classList.toggle('full', full); });
+    let was = 0;
+    v.watch(() => String(game.streak), () => { if (game.streak < was && was >= 5 && !s().settings.reducedMotion) e.animate([{ translate: '-7px' }, { translate: '6px' }, { translate: '-4px' }, { translate: '0' }], 260); was = game.streak; });
+    return e;
+  };
+  const hud = new View('div.hud', () => [s().buffs.map((b) => b.id).join(), s().todo, rv.rate, rv.flow, rv.todo && ready(), rv.next, game.mods().streak > 0].join('|'), (v) => {
     const todo = TODOS[s().todo];
     return [
-      h('div.counter', null, svg(TIN), h('div', null, tin, v.text('span.rate', () => `${fmt(game.tps())} per second`))),
-      h('div.flow', { title: 'Flow multiplies all tin. Keep hitting things to fill it.' },
+      h('div.counter', null, svg(TIN), h('div', null, tin, rv.rate && v.text('span.rate', () => `${fmt(game.tps())} per second`))),
+      rv.flow && h('div.flow', { title: 'Flow multiplies all tin. Keep hitting things to fill it.' },
         h('span', null, 'Flow'), v.bar('b.bar', () => s().flow), v.text('strong', () => mult(Math.round(game.flowMult() * 100) / 100))),
+      game.mods().streak > 0 && streakPlate(v),
       ...s().buffs.map((b) => h('div.buff', null, h('span', null, `${b.name} ${mult(b.mult)}`), v.bar('b.bar', () => { const x = s().buffs.find((y) => y.id === b.id); return x ? x.left / x.total : 0; }))),
-      todo && h('div.todo', null, h('span', null, 'To do'), h('strong', null, todo.text), todo.at && v.bar('b.bar', () => { const [a, n] = todo.at!(game); return a / n; })),
+      rv.todo && todo && ready() && h('div.todo', null, h('span', null, 'To do'), h('strong', null, todo.text), todo.at && v.bar('b.bar', () => { const [a, n] = todo.at!(game); return a / n; })),
+      rv.next && v.block('div.next', () => nextUp(game)?.name ?? '', () => { const n = nextUp(game)!; return [h('span', null, `Next: ${n.name}`), v.bar('b.bar', () => nextUp(game)?.at ?? 1), v.text('small', () => { const m = nextUp(game); return m ? `${fmt(m.have)} of ${fmt(m.need)} tin` : ''; })]; }),
     ];
   });
   const gear = h('button.gear', { id: 'open-settings', 'aria-label': 'Settings', onclick: () => { sfx.play('click'); settings(); } }, svg(GEAR));
-  const lockHint = h('div.lock-hint', { hidden: true }, 'Press Esc for your mouse back');
-  const stage = h('div.stage', null, range, hud.el, gear, lockHint, toasts);
+  // The way into the shop, and the quick-buy plate once it is earned.
+  const keys = new View('div.keys', () => { const o = game.suggest(); return game.perk('quick') ? o.kind + o.id : ''; }, (v) => {
+    const o = game.suggest(), left = () => (s().tin >= game.suggest().cost ? 1 : s().tin / game.suggest().cost);
+    const what = o.kind === 'helper' ? `Hire ${o.name}` : o.kind === 'rig' ? (s().rig ? 'Improve your gun' : 'Get the popgun') : o.kind === 'target' ? `Level up ${o.name}` : o.name;
+    return [
+      game.perk('quick') > 0 && lit(v, h('button.key.quick', { id: 'quick-buy', onclick: () => buy(game.buySuggested()) }, h('kbd', null, 'B'), h('div', null, h('span', null, what), v.bar('b.bar', left)), v.text('strong', () => fmt(game.suggest().cost))), () => left() >= 1),
+      lit(v, h('button.key', { id: 'open-shop', onclick: () => { sfx.play('click'); openShop(); } }, h('kbd', null, 'E'), h('span', null, 'Shop')), () => game.canAfford()),
+    ];
+  });
+  keys.el.hidden = true;
+  const promptEl = h('button.prompt', { id: 'prompt', hidden: true, onclick: () => usePrompt() });
+  const fps = h('div.fps', { hidden: true });
+  const stage = h('div.stage', null, range, hud.el, gear, keys.el, promptEl, toasts);
 
   const body = h('div.panel-body');
   const tabBtns = TABS.map((t) => h('button', { id: `tab-${t.id}`, role: 'tab', onclick: () => { sfx.play('click'); show(t.id); } }, svg(TAB_ICONS[t.id]), h('span', null, t.name)));
-  const panel = h('aside.panel', null, h('nav.tabs', { role: 'tablist', 'aria-label': 'Sections' }, ...tabBtns), body);
-  root.replaceChildren(stage, panel, quest, modalHost);
+  const nav = h('nav.tabs', { role: 'tablist', 'aria-label': 'Sections' }, ...tabBtns);
+  const purse = h('strong');
+  const panel = h('section.panel', { role: 'dialog', 'aria-label': 'Shop', tabindex: '-1' },
+    h('header', null, h('h1', null, 'Shop'), h('div.purse', null, svg(TIN), purse), h('button.quiet', { id: 'close-shop', onclick: () => { sfx.play('click'); closeShop(); } }, 'Back to the yard', h('kbd', null, 'E'))), nav, body);
+  const shade = h('div.shop-shade', { hidden: true, onclick: (e: Event) => { if (e.target === shade) closeShop(); } }, panel);
+  root.replaceChildren(stage, shade, quest, modalHost, fps);
 
   const buy = (ok: boolean) => { sfx.play(ok ? 'buy' : 'deny'); if (ok) tick(); };
   const price = (v: View, get: () => string, can: () => boolean, onclick: () => void, id: string, label = '') => {
@@ -63,20 +101,31 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   };
   const lit = (v: View, el: HTMLElement, can: () => boolean) => { v.watch(can, (c) => { el.classList.toggle('lit', c); }); return el; };
 
+  // ---------- Opening and closing ----------
+  const shopOpen = () => !shade.hidden;
+  function openShop(t: Tab = tab) {
+    if (!rv.shop) return;
+    act.lendMouse(); shade.hidden = false; show(tabOpen(t) ? t : 'yard'); panel.focus({ preventScroll: true });
+  }
+  function closeShop(aim = true) {
+    if (!shopOpen()) return;
+    shade.hidden = true; (document.activeElement as HTMLElement | null)?.blur();
+    if (aim) act.takeMouse();
+  }
+
   // ---------- Shop ----------
   const count = (id: string) => (amount === 0 ? Math.max(1, game.maxBuy(id)) : amount);
-  const shop = new View('div.view', () => [amount, s().upgrades.length, game.openUpgrades().map((u) => u.id), HELPERS.map((_, i) => +game.helperVisible(i)).join('')].join('|'), (v) => {
-    const ups = game.openUpgrades().slice(0, 6);
+  const upgradeList = (v: View, gun: boolean) => {
+    const ups = game.openUpgrades().filter((u) => (u.fx.t !== 'helper' && u.fx.t !== 'all') === gun).slice(0, 4);
+    return ups.length ? [h('h2', null, 'Upgrades'), h('div.ups', null, ...ups.map((u) => lit(v, h('button.up', { id: `up-${u.id}`, onclick: () => buy(game.buyUpgrade(u.id)) },
+      u.fx.t === 'helper' ? svg(HELPER_ICONS[u.fx.id], 'pic') : svg(u.fx.t === 'all' ? TIN : RIG_ICON, 'pic'),
+      h('span', null, h('strong', null, u.name), h('span', null, u.blurb)), h('b', null, fmt(u.cost))), () => s().tin >= UPGRADE[u.id].cost)))] : [];
+  };
+  const shop = new View('div.view', () => [amount, rv.amounts, s().upgrades.length, game.openUpgrades().map((u) => u.id), HELPERS.map((_, i) => +game.helperVisible(i)).join('')].join('|'), (v) => {
     const next = HELPERS.find((_, i) => !game.helperVisible(i));
     return [
-      lit(v, h('div.row.rig', null, svg(RIG_ICON, 'pic'),
-        h('div.info', null, h('strong', null, 'Your popgun'), v.text('span', () => `Level ${s().rig}. A hit pays about ${fmt(game.shotValue())}`)),
-        price(v, () => fmt(game.rigCost()), () => s().tin >= game.rigCost(), () => buy(game.buyRig()), 'buy-rig', 'Improve')), () => s().tin >= game.rigCost()),
-      ups.length > 0 && h('h2', null, 'Upgrades'),
-      ups.length > 0 && h('div.ups', null, ...ups.map((u) => lit(v, h('button.up', { id: `up-${u.id}`, onclick: () => buy(game.buyUpgrade(u.id)) },
-        u.fx.t === 'helper' ? svg(HELPER_ICONS[u.fx.id], 'pic') : svg(u.fx.t === 'all' ? TIN : RIG_ICON, 'pic'),
-        h('span', null, h('strong', null, u.name), h('span', null, u.blurb)), h('b', null, fmt(u.cost))), () => s().tin >= UPGRADE[u.id].cost))),
-      h('div.head', null, h('h2', null, 'Helpers'), h('div.seg', { role: 'group', 'aria-label': 'How many to buy' },
+      ...upgradeList(v, false),
+      h('div.head', null, h('h2', null, 'Helpers'), rv.amounts && h('div.seg', { role: 'group', 'aria-label': 'How many to buy' },
         ...([1, 10, 100, 0] as const).map((n) => h('button', { id: `amt-${n}`, 'aria-pressed': String(amount === n), onclick: () => { amount = n; sfx.play('click'); tick(); } }, n ? `${n}` : 'Max')))),
       ...HELPERS.filter((_, i) => game.helperVisible(i)).map((d) => {
         const can = () => s().tin >= game.helperCost(d.id, count(d.id));
@@ -88,7 +137,29 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
           v.text('em', () => String(game.owned(d.id))),
           price(v, () => fmt(game.helperCost(d.id, count(d.id))), can, () => buy(game.buyHelper(d.id, count(d.id))), `buy-${d.id}`, amount === 1 ? 'Hire' : `Hire ${amount || 'max'}`)), can);
       }),
-      next && h('p.hint', null, `Someone new turns up at ${fmt(next.cost * 0.5)} tin.`),
+      next && rv.amounts && h('p.hint', null, `Someone new turns up at ${fmt(next.cost * 0.5)} tin.`),
+    ];
+  });
+
+  // ---------- Yard: the popgun and what it shoots at ----------
+  const yard = new View('div.view', () => [rv.targets, game.gunLook(), JSON.stringify(s().targets), s().upgrades.length, game.openUpgrades().map((u) => u.id)].join('|'), (v) => {
+    const look = game.gunNext(), from = GUN_LOOKS[game.gunLook()]!.at;
+    return [
+      lit(v, h('div.row', null, svg(s().rig ? RIG_ICON : TWIG_ICON, 'pic'),
+        h('div.info', null, h('strong', null, game.gunName()), v.text('span', () => `Level ${s().rig}. A hit pays about ${fmt(game.shotValue())}. Next level: ${mult(Math.round(game.rigValue(s().rig + 1) / game.rigValue() * 10) / 10)} gun power`),
+          look && v.bar('b.bar', () => (s().rig - from) / (look.at - from)), h('small', null, look ? `New look at level ${look.at}` : 'The grandest there is')),
+        price(v, () => fmt(game.rigCost()), () => s().tin >= game.rigCost(), () => buy(game.buyRig()), 'buy-rig', s().rig ? 'Improve' : 'Swap it')), () => s().tin >= game.rigCost()),
+      ...upgradeList(v, true),
+      rv.targets && h('h2', null, 'Targets'),
+      ...(rv.targets ? TARGETS : []).filter((_, i) => game.targetVisible(i)).map((d) => {
+        const l = game.target(d.id);
+        if (!l) return h('div.card.locked', null, h('strong', null, 'A new enemy'), v.text('span', () => s().lifeTin >= d.open ? 'On its way. Go and aim.' : `Turns up at ${fmt(d.open)} tin earned`), v.bar('b.bar', () => gateProgress(s().lifeTin, d.open)));
+        const next = game.targetNext(d.id), can = () => s().tin >= game.targetCost(d.id), base = TARGET_STEPS.filter((n) => n <= l).at(-1) ?? 1;
+        return lit(v, h('div.row', { title: d.blurb }, svg(TARGET_ICONS[d.id], 'pic'),
+          h('div.info', null, h('strong', null, d.name), h('span', null, `Level ${l}. Pays ${mult(Math.round(game.targetMult(d.id) * 100) / 100)}${l > 1 ? `, all tin +${pct(TUNE.targetAll * (l - 1))}` : ''}`),
+            next && v.bar('b.bar', () => (l - base) / (next.at - base)), h('small', null, next ? `Level ${next.at}: ${next.brings}` : 'As many as the yard can hold')),
+          price(v, () => fmt(game.targetCost(d.id)), can, () => buy(game.buyTarget(d.id)), `target-${d.id}`, 'Level up')), can);
+      }),
     ];
   });
 
@@ -101,9 +172,10 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   };
   const drills = new View('div.view', () => DRILLS.map((d) => [+game.drillOpen(d.id), s().drills[d.id]?.plays ?? 0].join(':')).join() + s().xp.speed.toFixed(0).length, (v) => [
     h('p.lead', null, 'Thirty seconds, one skill. Your best rank in each drill raises all tin by 6% a step, for good.'),
-    ...DRILLS.map((d) => {
+    // One locked drill at most: what is next, not everything that is missing.
+    ...DRILLS.filter((d) => game.drillOpen(d.id) || d === DRILLS.find((x) => !game.drillOpen(x.id))).map((d) => {
       const r = s().drills[d.id];
-      if (!game.drillOpen(d.id)) return h('div.card.locked', null, h('strong', null, d.name), h('span', null, `Opens at ${fmt(DRILL_UNLOCK[d.id])} tin earned`));
+      if (!game.drillOpen(d.id)) return h('div.card.locked', null, h('strong', null, d.name), h('span', null, `Opens at ${fmt(DRILL_UNLOCK[d.id])} tin earned`), v.bar('b.bar', () => gateProgress(s().lifeTin, DRILL_UNLOCK[d.id])));
       const nextT = r ? (d.thresholds as number[])[r.rank] : d.thresholds[0];
       return h('div.card', null,
         h('div.card-top', null, h('strong', null, d.name), rankDots(r?.rank ?? 0)),
@@ -112,7 +184,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
         r && r.history.length > 1 && spark(r.history),
         h('div.card-foot', null,
           v.text('span', () => { const f = s().drills[d.id]?.fresh ?? 1; return f > 0.98 ? 'Full pay' : `Pays ${pct(f)}, rising`; }),
-          h('button.go', { id: `drill-${d.id}`, onclick: () => act.startDrill(d) }, 'Start')));
+          h('button.go', { id: `drill-${d.id}`, onclick: () => { closeShop(false); act.startDrill(d); } }, 'Start')));
     }),
   ]);
 
@@ -120,8 +192,8 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   const quests = new View('div.view', () => [Math.floor(s().tickets), ...QUEST_DEFS.map((q) => [+game.questOpen(q.id), s().quests[q.id].plays].join(':'))].join(), (v) => [
     h('div.tickets', null, svg(TICKET), h('div', null, h('strong', null, `${s().tickets} ${s().tickets === 1 ? 'ticket' : 'tickets'}`),
       v.text('span', () => s().tickets >= game.ticketMax() ? 'Full. Go and play.' : `Next one in ${time(game.ticketEvery() - s().ticketT)}`))),
-    ...QUEST_DEFS.map((q) => {
-      if (!game.questOpen(q.id)) return h('div.card.locked', null, h('strong', null, q.name), h('span', null, `Opens at ${fmt(q.unlock)} tin earned`));
+    ...QUEST_DEFS.filter((q) => game.questOpen(q.id) || q === QUEST_DEFS.find((x) => !game.questOpen(x.id))).map((q) => {
+      if (!game.questOpen(q.id)) return h('div.card.locked', null, h('strong', null, q.name), h('span', null, `Opens at ${fmt(q.unlock)} tin earned`), v.bar('b.bar', () => gateProgress(s().lifeTin, q.unlock)));
       const m = game.mastery(q.id), st = s().quests[q.id], has = s().tickets > 0;
       return h('div.card', null,
         h('div.card-top', null, svg(RES_ICONS[q.res], 'pic'), h('strong', null, q.name), h('em', null, `Lv ${m}`)),
@@ -129,8 +201,8 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
         m < 20 && v.bar('b.bar', () => (st.xp - masteryXpAt(m)) / (masteryXpAt(m + 1) - masteryXpAt(m))),
         h('div.facts', null, st.plays > 0 && h('span', null, 'Best ', h('b', null, String(st.best))),
           h('span', null, m >= 5 ? `${q.keeper} bring in ${fmt(game.trickle(q.id))} ${RES_NAMES[q.res].toLowerCase()} an hour` : `Pays ${RES_NAMES[q.res].toLowerCase()} for the Shed`)),
-        h('div.card-foot', null, h('button.quiet', { id: `practice-${q.id}`, onclick: () => act.startQuest(q.id, true) }, 'Practise free'),
-          h('button.go', { id: `quest-${q.id}`, 'aria-disabled': String(!has), onclick: () => has ? act.startQuest(q.id, false) : (sfx.play('deny'), toast('No tickets', 'One prints every few minutes. Practice is free.')) }, 'Use a ticket')));
+        h('div.card-foot', null, h('button.quiet', { id: `practice-${q.id}`, onclick: () => { closeShop(false); act.startQuest(q.id, true); } }, 'Practise free'),
+          h('button.go', { id: `quest-${q.id}`, 'aria-disabled': String(!has), onclick: () => has ? (closeShop(false), act.startQuest(q.id, false)) : (sfx.play('deny'), toast('No tickets', 'One prints every few minutes. Practice is free.')) }, 'Use a ticket')));
     }),
   ]);
 
@@ -179,7 +251,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     const g = game.ribbonGain();
     if (g < 1) { sfx.play('deny'); return; }
     modal('Pack up and go?', [
-      h('p', null, `You will win ${fmt(g)} blue ${g === 1 ? 'ribbon' : 'ribbons'}. Your tin, helpers, upgrades and popgun stay behind.`),
+      h('p', null, `You will win ${fmt(g)} blue ${g === 1 ? 'ribbon' : 'ribbons'}. Your tin, helpers, upgrades and gun stay behind.`),
       s().prestiges === 0 && h('p', null, 'The first trip is the big one: everything after it goes faster.'),
     ], [{ label: 'Stay a while' }, { label: `Go, for ${fmt(g)} ${g === 1 ? 'ribbon' : 'ribbons'}`, main: true, run: () => { game.prestige(); sfx.play('ribbon'); show('trip'); } }]);
   }
@@ -193,7 +265,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     h('h2', null, 'Record book'),
     h('div.sources', null, ...([
       ['Accuracy', () => pct(s().stats.hits / Math.max(1, s().stats.shots), 1)], ['Targets hit', () => fmt(s().stats.hits)], ['Dead centres', () => fmt(s().stats.bulls)],
-      ['Time on moving targets', () => time(s().stats.trackSec)], ['Golden cans', () => fmt(s().stats.golden)], ['Best tin per second', () => fmt(s().stats.bestTps)], ['Tin ever', () => fmt(s().lifeTin)], ['Time played', () => time(s().stats.playSec)],
+      ['Time on moving targets', () => time(s().stats.trackSec)], ['Golden barrels', () => fmt(s().stats.golden)], ['Balloons burst', () => fmt(s().stats.pops)], ['Coins', () => fmt(s().stats.coins)], ['Best tin per second', () => fmt(s().stats.bestTps)], ['Tin ever', () => fmt(s().lifeTin)], ['Time played', () => time(s().stats.playSec)],
     ] as [string, () => string][]).map(([n, f]) => h('div', null, h('span', null, n), v.text('strong', f)))),
     COLLECTIBLES.length > 0 && h('div.head', null, h('h2', null, 'Finds'), h('span', null, `${game.collected()} of ${COLLECTIBLES.length}`)),
     ...QUEST_DEFS.map((q) => {
@@ -207,7 +279,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     h('div.achs', null, ...ACHIEVEMENTS.map((a) => h(s().achievements.includes(a.id) ? 'div.ach.got' : 'div.ach', null, h('strong', null, a.name), h('span', null, a.text)))),
   ]);
 
-  const views: Record<Tab, View> = { shop, drills, quests, shed, trip, almanac };
+  const views: Record<Tab, View> = { shop, yard, drills, quests, shed, trip, almanac };
   function show(t: Tab) {
     tab = t; body.replaceChildren(views[t].el); body.scrollTop = 0;
     TABS.forEach((x, i) => { tabBtns[i].setAttribute('aria-selected', String(x.id === t)); if (x.id === t) tabBtns[i].classList.remove('news'); });
@@ -224,13 +296,15 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   type Btn = { label: string; main?: boolean; run?: () => void };
   function modal(title: string, kids: (Node | string | false | null | undefined)[], btns: Btn[], cls = '') {
     const back = document.activeElement as HTMLElement | null;
+    act.lendMouse();
     const close = () => { wrap.remove(); removeEventListener('keydown', key, true); back?.isConnected && back.focus({ preventScroll: true }); };
-    const els = btns.map((b) => h(b.main ? 'button.go' : 'button.quiet', { onclick: () => { close(); sfx.play('click'); b.run?.(); } }, b.label));
+    const els = btns.map((b) => h(b.main ? 'button.go' : 'button.quiet', { onclick: () => { close(); sfx.play('click'); b.run?.(); if (!modalHost.childElementCount) act.returnMouse(); } }, b.label));
     const box = h(`div.modal${cls && '.' + cls}`, { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' }, h('h1', null, title), ...kids, h('div.btns', null, ...els));
     const wrap = h('div.shade', null, box);
     const key = (e: KeyboardEvent) => {
       if (!wrap.isConnected || modalHost.lastElementChild !== wrap) return;
       if (e.key === 'Escape') { e.stopPropagation(); close(); btns.find((b) => !b.main)?.run?.(); }
+      if (cls === 'guide' && (e.key === 'f' || e.key === 'F' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); e.stopPropagation(); els[btns.findIndex((b) => b.main)].click(); return; }
       if (e.key === 'Tab') {
         const f = [...box.querySelectorAll<HTMLElement>('button,input,select,textarea')], i = f.indexOf(document.activeElement as HTMLElement);
         if (f.length) { e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
@@ -269,7 +343,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
         p && p.levelAfter > p.levelBefore && h('div', null, h('span', null, 'Mastery'), h('strong', null, `Level ${p.levelAfter}`))),
       ...(p?.newFinds ?? []).map((f) => { const c = COLLECTIBLES.find((x) => x.id === f)!; return h(`div.find.${c.rarity}`, null, h('strong', null, `New: ${c.name}`), h('span', null, c.blurb)); }),
       !p && h('p', null, 'That was practice, so no loot. Use a ticket to keep what you find.'),
-    ], [{ label: 'Practise again', run: () => act.startQuest(id, true) }, { label: 'Back to the yard', main: true, run: () => p && p.amount > 0 && s().quests[id].plays <= 1 && show('shed') }]);
+    ], [{ label: 'Practise again', run: () => act.startQuest(id, true) }, { label: 'Back to the yard', main: true, run: () => { if (p && p.amount > 0 && s().quests[id].plays <= 1) openTab('shed'); } }]);
   }
   function away(r: AwayReport) {
     if (r.tin < 1) return;
@@ -298,8 +372,8 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     const wipe = h('button.quiet.danger', { id: 'wipe', onclick: () => { if (!sure) { sure = true; wipe.textContent = 'Really erase everything?'; return; } act.wipe(); } }, 'Erase save');
     modal('Settings', [
       slider('set-vol', 'Volume', 0, 1, 0.05, () => st.master, (n) => { st.master = n; }, (n) => pct(n)),
-      pick('set-aim', 'Aiming', [['cursor', 'Cursor'], ['fps', 'First person']], () => st.aimMode, (m) => { st.aimMode = m; }),
-      h('p.note', null, 'First person locks your mouse and turns the camera, like a shooter. Click the yard to start, Esc to stop.'),
+      pick('set-aim', 'Aiming', [['fps', 'First person'], ['cursor', 'Cursor']], () => st.aimMode, (m) => { st.aimMode = m; }),
+      h('p.note', null, 'First person locks your mouse and turns the camera, like a shooter. Click the yard to aim. E opens and closes the shop.'),
       slider('set-sens', 'Sensitivity', 0.005, 0.2, 0.001, () => st.sensitivity, (n) => { st.sensitivity = n; }, (n) => n.toFixed(3)),
       slider('set-fov', 'Field of view', 70, 110, 1, () => st.fov, (n) => { st.fov = n; }, (n) => `${n}°`),
       pick('set-cross', 'Crosshair', [['cross', 'Cross'], ['dot', 'Dot'], ['circle', 'Circle']], () => st.crosshair.style, (c) => { st.crosshair.style = c; }),
@@ -307,6 +381,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
       h('label.field', { for: 'set-ccol' }, h('span', null, 'Crosshair colour'), h('input', { id: 'set-ccol', type: 'color', value: st.crosshair.color, oninput: (e: Event) => { st.crosshair.color = (e.target as HTMLInputElement).value; changed(); } })),
       pick('set-q', 'Graphics', [['high', 'High'], ['low', 'Low']], () => st.quality, (q) => { st.quality = q; }),
       pick('set-m', 'Motion', [['full', 'Full'], ['less', 'Reduced']], () => (st.reducedMotion ? 'less' : 'full'), (m) => { st.reducedMotion = m === 'less'; }),
+      pick('set-fps', 'Frame rate', [['off', 'Hidden'], ['on', 'Shown']], () => (st.showFps ? 'on' : 'off'), (m) => { st.showFps = m === 'on'; }),
       pick<Settings['notation']>('set-n', 'Numbers', [['suffix', '1.23M'], ['scientific', '1.23e6']], () => st.notation, (n) => { st.notation = n; }),
       h('h2', null, 'Your save'), code,
       h('div.btns.left', null,
@@ -325,34 +400,132 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   }
   const closeQuest = () => { quest.hidden = true; quest.replaceChildren(); };
 
-  const news = (t: Tab) => { if (tab !== t) tabBtns[TABS.findIndex((x) => x.id === t)].classList.add('news'); };
+  const news = (t: Tab) => { if (tab !== t || !shopOpen()) tabBtns[TABS.findIndex((x) => x.id === t)].classList.add('news'); };
   const seen = new Set<string>(); let primed = false;
   function unlocks() {
-    const check = (key: string, open: boolean, t: Tab, title: string, text: string) => {
+    const check = (key: string, open: boolean, t: Tab, title = '', text = '') => {
       if (!open || seen.has(key)) return;
       seen.add(key);
-      if (primed) { news(t); toast(title, text, 'unlock'); sfx.play('unlock'); }
+      if (primed) { news(t); sfx.play('unlock'); if (title) toast(title, text, 'unlock'); }
     };
-    for (const d of DRILLS) check(d.id, game.drillOpen(d.id), 'drills', `New drill: ${d.name}`, d.blurb);
-    for (const q of QUEST_DEFS) check(q.id, game.questOpen(q.id), 'quests', `New side quest: ${q.name}`, q.blurb);
-    check('trip', game.ribbonGain() > 0, 'trip', 'A road trip is on', 'Your first blue ribbons are waiting.');
+    for (const d of DRILLS) check(d.id, game.drillOpen(d.id), 'drills');
+    for (const q of QUEST_DEFS) check(q.id, game.questOpen(q.id), 'quests');
+    check('trip', game.ribbonGain() > 0, 'trip');
+    check('helpers', rv.helpers, 'shop');
+    for (const d of TARGETS.slice(1)) check(`target-${d.id}`, game.target(d.id) > 0, 'yard');
     primed = true;
   }
 
   game.on((e: GameEvent) => {
-    if (e.t === 'achievement') { toast(e.name, e.text, 'medal'); sfx.play('unlock'); }
-    if (e.t === 'todo') { toast('Done', `${e.text}. ${e.reward}`, 'done'); sfx.play('unlock'); }
-    if (e.t === 'level') toast(`${SKILLS.find((k) => k.id === e.skill)!.name} ${e.level}`, SKILLS.find((k) => k.id === e.skill)!.effect);
+    if (e.t === 'achievement' && rv.almanac) { toast(e.name, e.text, 'medal'); sfx.play('unlock'); }
+    if (e.t === 'todo' && rv.todo) { toast('Done', `${e.text}. ${e.reward}`, 'done'); sfx.play('unlock'); }
+    if (e.t === 'target' && e.brings) { toast(`${TARGETS.find((d) => d.id === e.id)!.name}, level ${e.level}`, `Brings ${e.brings}.`, 'unlock'); sfx.play('unlock'); }
+    if (e.t === 'gun') toast(e.name, s().rig === 1 ? 'Much better than a twig.' : 'Your gun has a new look.', 'unlock');
+    if (e.t === 'level' && rv.almanac) toast(`${SKILLS.find((k) => k.id === e.skill)!.name} ${e.level}`, SKILLS.find((k) => k.id === e.skill)!.effect);
     if (e.t === 'milestone') toast(`${e.count} ${HELPER[e.id].plural.toLowerCase()}`, 'Their output doubled.');
   });
 
-  function tick() { hud.update(); views[tab].update(); unlocks(); }
-  show('shop'); tick();
+  // ---------- Guide ----------
+  type Prompt = { id: string; kind: 'new' | 'idea' | 'tip'; title: string; text: string; run?: () => void };
+  let prompt: Prompt | null = null, promptTill = 0, ideaAfter = 90, shown = '';
+  let guideAt = 0;
+  const snooze: Record<string, number> = {};
+  const clock = () => s().stats.playSec;
+
+  function openGuide(e: GuideEntry) {
+    if (!s().seen.includes(e.id)) s().seen.push(e.id);
+    const free = e.go.t === 'quest' && s().tickets < 1;
+    modal(e.title, [
+      h('p.kind', null, e.kind), ...e.lines(game).map((l) => h('p', null, l)),
+      h('div.gain', null, h('span', null, 'What you get'), h('strong', null, e.gain)),
+    ], [{ label: 'Later' }, {
+      label: free ? 'Practise free' : e.button, main: true, run: () => {
+        closeShop(false);
+        if (e.go.t === 'drill') { const id = e.go.id; act.startDrill(DRILLS.find((d) => d.id === id)!); }
+        else if (e.go.t === 'quest') act.startQuest(e.go.id, free);
+        else openTab(e.go.id);
+      },
+    }], 'guide');
+  }
+  const openTab = (t: Tab) => { layout(); openShop(t); };
+
+  /** Gentle reminders of things already explained, one at a time and well apart. */
+  function idea(): Prompt | null {
+    const fresh = DRILLS.filter((d) => s().drills[d.id] && s().drills[d.id]!.fresh > 0.98 && s().drills[d.id]!.rank < 5).sort((a, b) => s().drills[a.id]!.rank - s().drills[b.id]!.rank)[0];
+    const q = QUEST_DEFS.filter((x) => s().quests[x.id].plays > 0).sort((a, b) => s().quests[a.id].plays - s().quests[b.id].plays)[0];
+    const gain = game.ribbonGain(), all: (Prompt | false | undefined)[] = [
+      s().prestiges > 0 && gain >= Math.max(5, s().ribbonsEver * 0.4) && { id: 'trip', kind: 'idea', title: 'Time for a road trip?', text: `It would win ${fmt(gain)} ribbons`, run: () => openTab('trip') },
+      q && s().tickets >= game.ticketMax() && { id: 'ticket', kind: 'idea', title: 'Your tickets are full', text: `Play ${q.name}`, run: () => act.startQuest(q.id, false) },
+      SHED.some((d) => game.canShed(d.id)) && Object.keys(s().shed).length > 0 && { id: 'shed', kind: 'idea', title: 'You can build in the Shed', text: 'Open it', run: () => openTab('shed') },
+      fresh && { id: 'drill', kind: 'idea', title: `${fresh.name} is at full pay`, text: `Beat ${Math.round(s().drills[fresh.id]!.best)}`, run: () => act.startDrill(fresh) },
+    ];
+    return all.find((x): x is Prompt => !!x && (snooze[x.id] ?? 0) < clock()) ?? null;
+  }
+  function guide() {
+    const t = clock(), gone = t - guideAt;
+    guideAt = t;
+    if (modalHost.childElementCount || shopOpen()) { promptTill += gone; return; } // time behind a dialog does not count
+    if (prompt && prompt.kind !== 'new' && t > promptTill) prompt = null;
+    if (prompt?.kind === 'tip' && TIPS.some((x) => x.id === prompt!.id && !x.when(game))) prompt = null; // done already: no need to keep saying it
+    const wait = waiting(game);
+    if (s().stats.hits < 3 && game.target('can')) { prompt = { id: 'start', kind: 'tip', title: 'Shoot the cans', text: '' }; promptTill = t + 1; }
+    if (!prompt || prompt.kind === 'new') {
+      const tip = TIPS.find((x) => !s().seen.includes(x.id) && x.when(game));
+      if (tip) { s().seen.push(tip.id); prompt = { id: tip.id, kind: 'tip', title: tip.text(game), text: '' }; promptTill = t + 9; }
+      else if (wait[0]) prompt = { id: wait[0].id, kind: 'new', title: `${wait[0].kind}: ${wait[0].title}`, text: wait.length > 1 ? `and ${wait.length - 1} more to see` : 'See how it works', run: () => openGuide(wait[0]) };
+      else {
+        prompt = null;
+        const i = t > ideaAfter ? idea() : null;
+        if (i) { prompt = i; promptTill = t + 25; snooze[i.id] = t + 600; ideaAfter = t + 180; }
+      }
+    } else if (prompt.kind === 'idea' && wait[0]) prompt = null;
+    const key = prompt ? `${prompt.id}|${prompt.title}|${prompt.text}` : '';
+    if (key === shown) return;
+    shown = key; promptEl.hidden = !prompt;
+    if (!prompt) return;
+    promptEl.className = `prompt ${prompt.kind}${shopOpen() ? ' under' : ''}`;
+    promptEl.replaceChildren(...[prompt.run && h('kbd', null, 'F'), h('div', null, h('strong', null, prompt.title), prompt.text && h('span', null, prompt.text))].filter((x): x is HTMLElement => !!x));
+  }
+  function usePrompt() {
+    const p = prompt;
+    if (!p?.run) return;
+    prompt = null; sfx.play('click'); p.run(); guide();
+  }
+
+  // ---------- Frame rate ----------
+  let frames = 0, since = performance.now();
+  function countFrame() {
+    frames++;
+    const now = performance.now(), on = s().settings.showFps;
+    if (fps.hidden === on) fps.hidden = !on;
+    if (now - since < 500) return;
+    if (on) fps.textContent = `${Math.round(frames * 1000 / (now - since))} fps`;
+    frames = 0; since = now;
+  }
+
+  function layout() {
+    rv = reveal(game);
+    const open = TABS.filter((x) => tabOpen(x.id)).length;
+    nav.hidden = open < 2;
+    TABS.forEach((x, i) => { tabBtns[i]!.hidden = !tabOpen(x.id); });
+    keys.el.hidden = !rv.shop || shopOpen();
+    promptEl.classList.toggle('under', shopOpen());
+    if (shopOpen()) purse.textContent = fmt(Math.floor(s().tin));
+    keys.el.classList.toggle('news', tabBtns.some((b) => !b.hidden && b.classList.contains('news')));
+  }
+  function tick() { layout(); hud.update(); if (!keys.el.hidden) keys.update(); if (shopOpen()) views[tab].update(); unlocks(); guide(); }
+  show('yard'); tick();
   return {
     range, tick, toast, drillResult, questResult, away, openQuest, closeQuest, show,
-    frame() { const t = fmt(Math.floor(s().tin)); if (tin.textContent !== t) tin.textContent = t; },
-    focus(on: boolean) { root.classList.toggle('focus', on); },
-    locked(on: boolean) { lockHint.hidden = !on; },
+    frame() { const t = fmt(Math.floor(s().tin)); if (tin.textContent !== t) tin.textContent = t; countFrame(); },
+    focus(on: boolean) { if (on) closeShop(false); root.classList.toggle('focus', on); },
+    /** Aiming and shopping exclude each other: whoever takes the mouse closes the other. */
+    locked(on: boolean) { if (on) closeShop(false); },
+    shopOpen, openShop, closeShop,
+    canShop: () => rv.shop,
+    tabOpen,
+    usePrompt,
+    quickBuy() { if (game.perk('quick')) buy(game.buySuggested()); },
     dialogOpen: () => modalHost.childElementCount > 0,
     closeDialogs() { modalHost.replaceChildren(); },
   };

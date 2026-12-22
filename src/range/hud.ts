@@ -10,7 +10,9 @@ const CSS = `
 .rg-x svg{position:absolute;left:-60px;top:-60px;width:120px;height:120px;overflow:visible}
 .rg-hm{opacity:0}
 .rg-f{position:absolute;left:0;top:0;white-space:nowrap;will-change:transform,opacity;font-size:20px;color:#fbfaf3;text-shadow:0 2px 0 #12295f,0 0 3px #12295f,1px 0 0 #12295f,-1px 0 0 #12295f;visibility:hidden}
-.rg-f.crit{color:#f7b92b;font-size:28px}.rg-f.bad{color:#ffb3a6;font-size:16px}.rg-f.gold{color:#f7b92b;font-size:38px}.rg-f.sub{font-size:20px}
+.rg-f.crit{color:#f7b92b;font-size:28px}.rg-f.bad{color:#ffb3a6;font-size:16px}.rg-f.gold{color:#f7b92b;font-size:38px}.rg-f.sub{font-size:20px}.rg-f.pop{color:#f7b92b;font-size:30px}.rg-f.popsub{font-size:17px}
+.rg-tag{position:absolute;left:0;top:0;white-space:nowrap;will-change:transform;background:#fbfaf3;color:#12295f;font-weight:700;font-size:16px;line-height:1;border-radius:7px;padding:8px 12px;box-shadow:0 0 0 2px #1b3f8f,0 3px 0 2px #12295f;visibility:hidden}
+.rg-tag:before{content:'';position:absolute;left:50%;top:-8px;width:12px;height:12px;margin-left:-6px;background:#fbfaf3;border:solid #1b3f8f;border-width:2px 0 0 2px;transform:rotate(45deg);box-sizing:border-box}
 .rg-hud{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#1b3f8f;border-radius:10px;padding:8px 14px 9px;box-shadow:0 3px 0 #12295f,0 6px 14px rgba(18,41,95,.28);display:none;width:min(430px,calc(100% - 24px));box-sizing:border-box}
 .rg-hud:before{content:'';position:absolute;inset:3px;border:1.5px solid #fbfaf3;border-radius:7px;pointer-events:none}
 .rg-row{display:grid;grid-template-columns:1fr 1.5fr 1fr 1fr auto;align-items:center;gap:8px}
@@ -24,13 +26,17 @@ const CSS = `
 .rg-big{position:absolute;left:0;right:0;top:40%;transform:translateY(-50%);text-align:center;font-size:clamp(64px,17vmin,150px);line-height:1;text-shadow:0 5px 0 #12295f,0 0 6px #12295f;display:none}
 .rg-big small{display:block;font-family:'Figtree Variable',Figtree,system-ui,sans-serif;font-weight:700;font-size:18px;margin-top:14px;text-shadow:0 1px 0 #12295f,0 0 5px #12295f;padding:0 20px}
 .rg-note{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:#fbfaf3;color:#12295f;font-weight:600;font-size:14px;border-radius:8px;padding:9px 14px;box-shadow:0 3px 0 rgba(18,41,95,.35);max-width:calc(100% - 32px);box-sizing:border-box;text-align:center;display:none}
+.rg-chase{position:absolute;left:0;top:0;width:0;height:0;will-change:transform;visibility:hidden}
+.rg-chase svg{position:absolute;left:-60px;top:-60px;width:120px;height:120px;overflow:visible}
+.rg-chase b{position:absolute;top:0;transform:translateY(-50%);font-size:24px;line-height:1;color:#f7b92b;text-shadow:0 2px 0 #12295f,0 0 3px #12295f,1px 0 0 #12295f,-1px 0 0 #12295f}
 .rg-hold{position:absolute;width:56px;height:56px;left:-28px;top:-28px;overflow:visible}
 @media (max-width:520px){.rg-row{gap:4px}.rg-c b{font-size:16px}.rg-c.big b{font-size:21px}.rg-hud{padding:8px 10px}}
 `;
 const el = (cls: string, parent: HTMLElement, html = ''): HTMLDivElement => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; parent.append(d); return d; };
 
-export type FloatStyle = '' | 'crit' | 'bad' | 'gold' | 'sub';
-interface Float { el: HTMLDivElement; p: THREE.Vector3; t: number; dur: number; dy: number; on: boolean; w: number }
+export type FloatStyle = '' | 'crit' | 'bad' | 'gold' | 'sub' | 'pop' | 'popsub';
+export interface Chase { p: THREE.Vector3; r: number; /** 0..1 */ left: number; chain: number }
+interface Float { el: HTMLDivElement; p: THREE.Vector3; t: number; dur: number; dy: number; on: boolean; w: number; min: number }
 
 /** All the DOM on top of the canvas: crosshair, hitmarker, floating rewards, drill plate, countdown, notices. */
 export class Hud {
@@ -38,15 +44,20 @@ export class Hud {
   private x: HTMLDivElement; private xg!: SVGGElement; private hm!: SVGGElement; private ring!: SVGCircleElement;
   private plate: HTMLDivElement; private big: HTMLDivElement; private note: HTMLDivElement; private bar: HTMLElement; private nextL: HTMLElement; private nextR: HTMLElement;
   private cells: Record<'time' | 'score' | 'acc' | 'streak', HTMLElement>; private streakLabel: HTMLElement; private timeCell: HTMLElement;
+  private tagEl: HTMLDivElement; private tagW = 0;
+  private chaseEl: HTMLDivElement; private chaseC: SVGCircleElement[] = []; private chaseB!: HTMLElement; private hunt: Chase | null = null; private lag = 1; private chaseR = 0; private bump = 0;
   private floats: Float[] = []; private fi = 0; private v = new THREE.Vector3(); private last = new Map<HTMLElement, string>();
   private hmAnim: Animation | null = null; private kickAnim: Animation | null = null; private bigAnim: Animation | null = null; private noteT = 0; private ringV = -1;
 
   constructor(host: HTMLElement, canvas: HTMLCanvasElement, onStop: () => void) {
     this.root = el('rg-root', host);
     const st = document.createElement('style'); st.textContent = CSS; this.root.append(st, canvas);
-    const layer = el('', this.root);
-    for (let i = 0; i < 18; i++) { const e = el('rg-f rg-num', layer); this.floats.push({ el: e, p: new THREE.Vector3(), t: 0, dur: 0.8, dy: 0, on: false, w: 0 }); }
-    this.x = el('rg-x', this.root);
+    const layer = el('rg-floats', this.root);
+    for (let i = 0; i < 18; i++) { const e = el('rg-f rg-num', layer); this.floats.push({ el: e, p: new THREE.Vector3(), t: 0, dur: 0.8, dy: 0, on: false, w: 0, min: 34 }); }
+    // The ring drains clockwise. A pale tail lags behind it, so the bite each shot takes is easy to see.
+    this.chaseEl = el('rg-chase', this.root, `<svg viewBox="-60 -60 120 120" fill="none"><circle stroke="#12295f" stroke-width="9"/>${['#fbfaf3', '#f7b92b'].map((c) => `<circle stroke="${c}" stroke-width="5" pathLength="100" transform="rotate(-90)"/>`).join('')}</svg><b class="rg-num"></b>`);
+    this.chaseC = [...this.chaseEl.querySelectorAll('circle')]; this.chaseB = this.chaseEl.querySelector('b')!;
+    this.tagEl = el('rg-tag', this.root); this.x = el('rg-x', this.root);
     this.plate = el('rg-hud', this.root, `<div class="rg-row"><div class="rg-c rg-t"><b class="rg-num"></b><span>seconds</span></div><div class="rg-c big"><b class="rg-num"></b><span>score</span></div><div class="rg-c"><b class="rg-num"></b><span>accuracy</span></div><div class="rg-c"><b class="rg-num"></b><span class="rg-sl">streak</span></div><button class="rg-stop" type="button">Stop</button></div><div class="rg-bar"><i></i></div><div class="rg-next"><span></span><span></span></div>`);
     const b = this.plate.querySelectorAll<HTMLElement>('b'), n = this.plate.querySelectorAll<HTMLElement>('.rg-next span');
     this.cells = { time: b[0]!, score: b[1]!, acc: b[2]!, streak: b[3]! };
@@ -85,9 +96,11 @@ export class Hud {
   // ---------- Floating numbers ----------
   float(p: THREE.Vector3, text: string, style: FloatStyle = '', dur = 0.8, dy = 0): void {
     const f = this.floats[this.fi]!; this.fi = (this.fi + 1) % this.floats.length;
-    f.p.copy(p); f.t = 0; f.dur = dur; f.dy = dy; f.on = true;
+    f.p.copy(p); f.t = 0; f.dur = dur; f.dy = dy; f.on = true; f.min = style === 'popsub' ? 66 : 34;
     f.el.className = `rg-f rg-num ${style}`; f.el.textContent = text; f.w = f.el.offsetWidth; f.el.style.visibility = 'visible';
   }
+  /** Clears the running text, so a big moment is not read through old numbers. */
+  hush(): void { for (const f of this.floats) if (f.on) f.t = Math.max(f.t, 0.9); }
   update(dt: number, cam: THREE.PerspectiveCamera, w: number, h: number, calm: boolean): void {
     for (const f of this.floats) {
       if (!f.on) continue;
@@ -95,11 +108,40 @@ export class Hud {
       const v = this.v.copy(f.p).project(cam);
       if (f.t >= 1 || v.z > 1) { f.on = false; f.el.style.visibility = 'hidden'; continue; }
       const pop = calm ? 1 : f.t < 0.12 ? 0.6 + f.t * 4.6 : Math.max(1, 1.15 - (f.t - 0.12));
-      const x = Math.max(f.w / 2 + 6, Math.min(w - f.w / 2 - 6, (v.x * 0.5 + 0.5) * w)), y = Math.max(34, (0.5 - v.y * 0.5) * h - 30 + f.dy - (calm ? 0 : (1 - (1 - f.t) ** 2) * 42));
+      const x = Math.max(f.w / 2 + 6, Math.min(w - f.w / 2 - 6, (v.x * 0.5 + 0.5) * w)), y = Math.max(f.min, (0.5 - v.y * 0.5) * h - 30 + f.dy - (calm ? 0 : (1 - (1 - f.t) ** 2) * 42));
       f.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%) scale(${pop.toFixed(3)})`;
       f.el.style.opacity = f.t > 0.6 ? ((1 - f.t) / 0.4).toFixed(2) : '1';
     }
+    this.ringAt(dt, cam, w, h, calm);
     if (this.noteT > 0 && (this.noteT -= dt) <= 0) this.note.style.display = 'none';
+  }
+
+  /** The coin being chased: a ring with its time left and the count so far. null hides it. */
+  chase(c: Chase | null): void {
+    if (c && (!this.hunt || c.chain > this.hunt.chain)) this.bump = 1;
+    if (c && !c.chain && !this.hunt) this.lag = c.left;
+    this.hunt = c; if (!c) this.chaseEl.style.visibility = 'hidden';
+  }
+  private ringAt(dt: number, cam: THREE.PerspectiveCamera, w: number, h: number, calm: boolean): void {
+    const c = this.hunt; if (!c) return;
+    const f = h / 2 / Math.tan((cam.fov * Math.PI) / 360), R = Math.round(Math.max(15, (c.r / c.p.distanceTo(cam.position)) * f + 9)), v = this.v.copy(c.p).project(cam), x = (v.x * 0.5 + 0.5) * w, y = (0.5 - v.y * 0.5) * h, left = Math.max(0, c.left);
+    this.lag = Math.max(left, this.lag - dt * Math.max(0.12, (this.lag - left) * 5)); this.bump = Math.max(0, this.bump - dt * 6);
+    if (R !== this.chaseR) { this.chaseR = R; for (const k of this.chaseC) k.setAttribute('r', String(R)); }
+    this.chaseC[1]!.setAttribute('stroke-dasharray', `${(this.lag * 100).toFixed(1)} 200`); this.chaseC[2]!.setAttribute('stroke-dasharray', `${(left * 100).toFixed(1)} 200`); this.chaseC[2]!.setAttribute('stroke', left < 0.28 ? '#e23d28' : '#f7b92b');
+    this.text(this.chaseB, c.chain ? `x${c.chain}` : ''); this.chaseB.style.fontSize = `${Math.min(40, 22 + c.chain * 2)}px`;
+    if (x > w - 90) { this.chaseB.style.left = 'auto'; this.chaseB.style.right = `${R + 9}px`; } else { this.chaseB.style.right = 'auto'; this.chaseB.style.left = `${R + 9}px`; }
+    this.chaseEl.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) scale(${calm ? 1 : (1 + this.bump * 0.5).toFixed(3)})`; this.chaseEl.style.visibility = v.z < 1 ? 'visible' : 'hidden';
+  }
+
+  /** Small sign pinned under something in the scene. `gap` is how far below it hangs, in pixels. null hides it. */
+  tag(text: string | null, p?: THREE.Vector3, gap = 0, cam?: THREE.PerspectiveCamera, w = 0, h = 0): void {
+    const e = this.tagEl;
+    if (!text || !p || !cam) { if (this.tagW) { this.tagW = 0; e.style.visibility = 'hidden'; } return; }
+    if (e.textContent !== text) e.textContent = text;
+    this.tagW ||= e.offsetWidth;
+    const v = this.v.copy(p).project(cam);
+    e.style.visibility = v.z < 1 && Math.abs(v.x) < 1.05 ? 'visible' : 'hidden';
+    e.style.transform = `translate(${Math.max(8, Math.min(w - this.tagW - 8, (v.x * 0.5 + 0.5) * w - this.tagW / 2)).toFixed(1)}px,${((0.5 - v.y * 0.5) * h + gap).toFixed(1)}px)`;
   }
 
   // ---------- Drill plate ----------

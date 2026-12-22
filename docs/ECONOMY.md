@@ -1,64 +1,84 @@
 # PLINK economy
 
-**Loop.** Shoot for tin and Flow → buy helpers and upgrades → run drills (rank is permanent) → spend tickets on side
-quests → take a road trip for blue ribbons, perks and a better location.
+**Loop.** Shoot for tin → level the popgun and yard targets → hire helpers → run drills (rank is permanent) → spend
+tickets on side quests → take a road trip for blue ribbons, perks and a better location.
 
 ## Formulas
-- **Helpers:** owned × rate × (2 per milestone, upgrades) × all-tin multipliers, then × Flow (1 to about 4) × Tin Rush (5).
-  Each one costs 15% more than the last.
-- **A hit:** (popgun value + a small share of helper income) × shot multipliers × Flow × boosts. Crits pay 3×.
+- **Helpers:** owned × rate × (2 per milestone, upgrades) × all-tin multipliers, then × Flow (1 to about 4) × boosts.
+  Each one costs 15% more than the last. They open once the bullseyes have arrived.
+- **A hit:** (popgun value + a small share of helper income) × shot multipliers × target multiplier × hit streak × Flow
+  × boosts. Crits pay 3×.
+- **Popgun:** level L costs 8 × 5.5^L. Its value follows the tin spent (`gunValue`), so the size of a level can change
+  without changing the total.
+- **Yard targets:** arrive by lifetime tin, then are levelled. Pay is 1 + top × (1 − 0.52^(level − 1)); every level
+  also lifts all tin by 2.5%.
 - **Drill:** 12 + 22 × rank seconds of helper income, less when stale. **Quest:** up to 240 seconds of it, by score.
-- **Golden can**, every 2.5 to 5.5 minutes: Tin Rush, Hot Hands, a ticket, or 60 seconds of helper income.
-- **Ribbons:** 3 × (tin this trip / 9.5 B)^0.22. They multiply tin by (1 + 0.05 × ribbons ever)^0.55.
+- **Golden barrel,** every 7 to 13 minutes: Tin Rush, Hot Hands, a ticket, or 30 seconds of helper income.
+- **Ribbons:** 3 × (tin this trip / 17 B)^0.22, offered from 5. They multiply tin by (1 + 0.05 × ribbons ever)^0.55.
+
+| Target | Arrives at (lifetime tin) | Level 2 costs | Cost per level | Top |
+|---|---|---|---|---|
+| Cans | first | 90 | ×12 | 3 |
+| Bullseyes | 900 | 3 K | ×13 | 2 |
+| Balloon | 90 K | 150 K | ×14 | 1 |
+| Golden barrel | 450 K | 600 K | ×14 | 1 |
+| Coins | 3 M | 8 M | ×11 | 1 |
 
 **It cannot run away.** One trip's haul grows as about ribbons^0.6 while new helpers are still arriving and ribbons^0.13
-afterwards; both are under 1 (working in `src/content/meta.ts`). Measured, casual: lifetime tin 1e19 at 10 h, 1e23 at
-25 h, 1e24 at 50 h, 1e26 at 100 h.
+afterwards; both are under 1 (working in `src/content/meta.ts`). Measured, casual: lifetime tin 1e21 at 10 h, 1e23.5 at
+25 h, 1e25 at 50 h, 1e26 at 100 h.
 
-## Pacing (played time, median of 9 seeds, 100 h)
+## First run (simulated, median of 9 seeds)
+
+| Arrives | Aim | Idler | **Casual** | Sharp |
+|---|---|---|---|---|
+| Cans | | 7 s | **7 s** | 7 s |
+| First popgun level | 20 s | 20 s | **15 s** | 13 s |
+| Bullseyes | 1.5 min | 1m47 | **1m20** | 58 s |
+| First kid | bullseyes + 15 s | 2m02 | **1m25** | 1m11 |
+| Cans level 3 | under 6 min | 5m01 | **2m31** | 1m30 |
+| Six Pack | 3.5 min | 4m56 | **3m29** | 2m01 |
+| Balloon | 5 min | 8m59 | **5m16** | 2m34 |
+| Golden barrel | 7.5 min | 11m16 | **7m40** | 3m28 |
+| Fishing | 10 min | 16m09 | **10m10** | 4m17 |
+| Coins | 13 min | 19m21 | **12m52** | 6m12 |
+
+Casual, first 15 minutes: 16 yard levels, never more than about 2 minutes without a yard or helper purchase.
+
+**Popgun looks, casual:** 15 s, 26 s, 2m26, 6 min, 17 min, 27 min, 49 min, 4 h, 7h50 (the last one).
+
+## Long run
 
 | Measure | Target | Idler | **Casual** | Sharp |
 |---|---|---|---|---|
-| First helper / upgrade | 30 s / 3 min | 14 s / 47 s | **14 s / 31 s** | 10 s / 31 s |
-| First drill opens | 90 s | 12 s | **10 s** | 7 s |
-| Fishing opens | 8–12 min | 14 min | **8.8 min** | 4.4 min |
-| Longest wait to buy, hour 1 / hours 1–3 | 4 / 8 min | 6.6 / 13 | **4.5 / 8.8** | 2.8 / 11 |
-| First ribbon offered, before / now | just before trip | 35 min / 2h31 | **19 min / 1h06** | 11 / 35 min |
-| First trip (6 ribbons) | 75–90 min | 2h56 (2.25× later) | **1h18** | 40 min (1.95× sooner) |
-| Later trips to 10 h, median (range) | 40–60 min | 87 (76–149) | **51 (27–85)** | 26 (12–144) |
-| Rebuild time ÷ previous run | well under 1 | 0.52 | **0.40** | 0.34 |
-| Old Quarry | 3–5 h | 11h13 | **4h22** | 2h04 |
-| Boardwalk | 6–9 h | 23h | **8h36** | 3h58 |
-| Moon | 10–15 h | 35h | **14h24** | 6h49 |
-| Active ÷ idle at 0.5 / 3 / 10 h | 2–4× | 1.8 / 1.7 / 1.7 | **4.8 / 3.7 / 4.4** | 5.5 / 18 / 12 |
-| To-do tin rewards worth 20–90 s | all 16 | 8 | **16** | 5 |
+| First ribbon offered | just before trip | 2h30 | **1h08** | 34 min |
+| First trip (6 ribbons) | about 1h20 | 2h56 | **1h19** | 39 min |
+| Later trips to 10 h, median (min) | 40–60 | 87 | **44** | 21 |
+| Rebuild time ÷ previous run | well under 1 | 0.58 | **0.37** | 0.36 |
+| Old Quarry | 3–5 h | 11h05 | **4h09** | 1h56 |
+| Boardwalk | 7–10 h | not in 16 h | **7h56** | 3h29 |
+| Moon | 12–17 h | not in 16 h | **15h21** | 8h28 |
+| Active ÷ idle at 0.5 / 3 / 10 h | casual 4–7×, sharp ≤ 20× | 1.7 / 1.4 / 1.6 | **6.4 / 3.5 / 4.1** | 5.9 / 15 / 10 |
 
-County Fair opens on trip 1 for everyone.
+**Casual income, first 10 h:** helpers 25% plus Flow's lift on them 21%, drills 20%, golden 11%, quests 11%,
+yard shooting and balloons 13%.
 
-**Casual income, first 10 h:** helpers 25%, shots (with Flow's boost to helpers) 29%, drills 18%, quests 10%, golden 17%.
+**Quick Hands** is a comfort: once bought, pressing B stays within 4% of careful shopping.
 
 ## Where it misses
-- **Early to-dos:** the five rewards from the first drill to 10 gnomes sit below the target on purpose. The simulated player shops perfectly; a scripted run in the browser earned about 18 tin a second at one minute, and the simulated values would have skipped the early game.
-- **First ribbon:** six ribbons need 3,000x the tin of one, so a trip is only offered from `ribbonMin` ribbons up.
-- **Casual:** trips 2 and 3 take about 30 min and a few later ones 80. Active ÷ idle starts at 4.8×.
-- **Sharp** earns up to 18× idle. Precision's 5% a level and the golden boosts are fixed in `game.ts` and stack with
-  a high hit rate. A cap on the precision bonus would be the lever.
-- **To-do rewards** are fixed tin, so only the casual player's timing fits. Ticket rewards are not valued.
-
-## Faults found in `src/core`
-Each has an `it.fails` test in `tests/fuzz.test.ts`; after the fix, change those to `it`.
-
-| Fault | Fix |
-|---|---|
-| A save with an unknown location, a null boost or text for a count crashes or misbehaves | repair these after `merge` in `state.ts` |
-| A NaN quest score, hit quality or drill score turns tin or records into NaN | treat non-numbers as 0 |
-| `buyHelper` accepts 1.5 and NaN | require a whole number |
-| `maxBuy` can return one too few when tin equals the price exactly | step up after stepping down |
-| Golden-can boosts inflate the drill and quest payout floor (10× under Hot Hands) | divide the boosts out, like Flow |
-| First ribbon is offered an hour before a sensible trip | offer a trip from `TUNE.ribbonMin` (5) |
+- **The golden barrel is too much of the yard:** 45–50% of what the yard pays a casual player (aim 10–25% a target,
+  cans largest). Rush 5×/30 s, Hot Hands 10×/20 s and the level cap of 2 are fixed in `Game.golden()`; they need to
+  be in `TUNE` to be tuned.
+- **Yard levels late on:** pay per hit has a ceiling, so from about level 4 a level is mostly the 2.5% on all tin and,
+  at levels 7 and 11, something new in the yard.
+- **To-do list:** it is hidden for about half of a casual first run, because "Take your first road trip" holds the list
+  until a trip is on offer.
+- **Sharp:** the 3 h sample of active ÷ idle is noisy; it has read 11 to 30 between similar settings.
+- **Sharp, late:** the Moon comes at 8h28, later than the 6h52 of the previous table, because the lead over idling
+  was cut.
 
 ## Rerun
-`npm run sim` (5 seeds, 16 h, a few seconds) · `npm run sim -- --hours 100 --seeds 9` (under a minute) · add
-`--profile casual`, `--trips` or `--todos` for detail · `npx vitest run`. The simulated player is `scripts/player.ts`:
-they visit the shop every 15 to 150 s, misjudge value, follow the to-do list, get better at drills with practice and
-find collectibles by rarity and mastery level.
+`npm run sim` (5 seeds, 16 h, under a minute) · `-- --first` for the first-run timeline · `-- --quick` for the B key ·
+`-- --hours 100` for the long curve · `npx vitest run`. The simulated player is `scripts/player.ts`: they visit the shop
+every 15 to 150 s and stop shooting to buy, miss 5 to 20% of shots, misjudge value, follow the to-do list, get better
+at drills with practice and find collectibles by rarity and mastery level.

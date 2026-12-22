@@ -1,18 +1,21 @@
-import type { DrillId, DrillResult, GameState, GoldenReward, HitReport, HitReward, QuestId, QuestResult, Rank, Resource, Skill, ZoneId } from './types';
+import type { DrillId, DrillResult, GameState, GoldenReward, YardPlan, HitReport, HitReward, QuestId, QuestResult, Rank, Resource, Skill, ZoneId } from './types';
 import { GROWTH, HELPER, HELPERS, MILESTONES } from '../content/helpers';
 import { UPGRADE, UPGRADES } from '../content/upgrades';
 import { COLLECTIBLES } from '../content/collectibles';
 import { DRILLS } from '../content/drills';
 import { DRILL_UNLOCK, PERKS, QUEST_DEFS, SHED, TUNE, ZONES } from '../content/meta';
 import { ACHIEVEMENTS, TODOS } from '../content/goals';
+import { TARGET, TARGETS, TARGET_CURVE, TARGET_STEPS, type TargetId } from '../content/targets';
+import { GUN_COST, GUN_GROWTH, GUN_LOOKS, gunLook, gunValue } from '../content/gun';
 import { fmt } from './format';
 
 export type GameEvent =
   | { t: 'golden' } | { t: 'achievement'; name: string; text: string }
   | { t: 'todo'; text: string; reward: string } | { t: 'level'; skill: Skill; level: number }
+  | { t: 'target'; id: TargetId; level: number; brings: string } | { t: 'gun'; name: string }
   | { t: 'milestone'; id: string; count: number } | { t: 'unlock'; text: string } | { t: 'zone'; id: ZoneId } | { t: 'helpers' };
 
-export interface Mods { all: number; helper: Record<string, number>; shot: number; shotPct: number; crit: number; flowMax: number; flowHold: number; cost: number }
+export interface Mods { all: number; helper: Record<string, number>; shot: number; shotPct: number; crit: number; flowMax: number; flowHold: number; streak: number; cost: number }
 export interface DrillPayout { tin: number; rank: Rank; prevRank: Rank; best: boolean; prevBest: number; fresh: number; nextAt: number | null }
 export interface QuestPayout { tin: number; res: Resource; amount: number; xp: number; levelBefore: number; levelAfter: number; newFinds: string[] }
 export interface AwayReport { seconds: number; counted: number; tin: number; res: Partial<Record<Resource, number>> }
@@ -55,6 +58,7 @@ export class Game {
       { name: 'Collectibles', x: 1 + (TUNE.collectible + 0.005 * this.shed('shelf')) * this.collected() },
       { name: 'Side-quest mastery', x: 1 + TUNE.masteryPoint * masteries },
       { name: 'Compost Heap', x: 1 + 0.08 * this.shed('compost') },
+      { name: 'Yard targets', x: 1 + TUNE.targetAll * this.targetLevels() },
       { name: 'Achievements', x: 1 + TUNE.achievement * this.s.achievements.length },
       { name: 'Blue ribbons', x: (1 + (TUNE.ribbon + 0.005 * this.perk('interest')) * this.s.ribbonsEver) ** TUNE.ribbonSoft },
       { name: 'Word of Mouth', x: 1.35 ** this.perk('word') },
@@ -64,13 +68,14 @@ export class Game {
 
   mods(): Mods {
     if (this.cache) return this.cache;
+    const p = this.level('precision'), aim = Math.min(p, TUNE.precisionSoft) + Math.max(0, p - TUNE.precisionSoft) * 0.25;
     const m: Mods = {
       all: this.sources().reduce((x, y) => x * y.x, 1), helper: {},
-      shot: (1 + 0.05 * this.level('precision')) * (1 + 0.15 * this.shed('scoreboard')),
-      shotPct: TUNE.shotPctBase, crit: TUNE.critBase + 0.005 * this.level('precision'),
+      shot: (1 + 0.05 * aim) * (1 + 0.15 * this.shed('scoreboard')),
+      shotPct: TUNE.shotPctBase, crit: TUNE.critBase + 0.005 * aim,
       flowMax: TUNE.flowMaxBase + 0.02 * this.level('tracking') + 0.25 * this.perk('momentum') + 0.1 * this.shed('stool'),
       flowHold: 1 + 0.02 * this.level('tracking') + 0.08 * this.shed('tackle'),
-      cost: 0.96 ** this.perk('haggle'),
+      streak: 0, cost: 0.96 ** this.perk('haggle'),
     };
     const helpers = (1 + 0.03 * this.level('speed')) * (1 + 0.1 * this.shed('smokehouse'));
     for (const h of HELPERS) m.helper[h.id] = helpers * 2 ** MILESTONES.filter((k) => this.owned(h.id) >= k).length;
@@ -91,13 +96,44 @@ export class Game {
   baseTps() { let t = 0; for (const h of HELPERS) { const n = this.owned(h.id); if (n) t += n * this.helperRate(h.id); } return t; }
   flowMult() { return 1 + this.s.flow * (this.mods().flowMax - 1); }
   buff(id: string) { return this.s.buffs.reduce((x, b) => (b.id === id ? x * b.mult : x), 1); }
-  tps() { return this.baseTps() * this.flowMult() * this.buff('frenzy'); }
+  /** Timed boosts on all tin. */
+  private rush() { return this.buff('frenzy') * this.buff('tailwind'); }
+  tps() { return this.baseTps() * this.flowMult() * this.rush(); }
   /** Flat pay of one average hit, before Flow. */
-  rigValue(level = this.s.rig) { return (1 + level) * 2 ** Math.floor(level / 10); }
-  shotValue() { const m = this.mods(); return (this.rigValue() * m.all + m.shotPct * this.baseTps()) * m.shot * this.flowMult() * this.buff('frenzy') * this.buff('hands'); }
+  rigValue(level = this.s.rig) { return gunValue(level); }
+  shotValue() { const m = this.mods(); return (this.rigValue() * m.all + m.shotPct * this.baseTps()) * m.shot * this.flowMult() * this.rush() * this.buff('hands'); }
   /** A shot's pay with no Flow and no golden-can boosts. */
-  private plainShot() { return this.shotValue() / this.flowMult() / this.buff('frenzy') / this.buff('hands'); }
-  rigCost() { return Math.ceil(12 * 1.25 ** this.s.rig); }
+  private plainShot() { return this.shotValue() / this.flowMult() / this.rush() / this.buff('hands'); }
+  // ---------- Yard targets ----------
+  target(id: TargetId) { return this.s.targets[id] ?? 0; }
+  private stepsOf(id: TargetId) { const l = this.target(id); return TARGET_STEPS.filter((n) => l >= n).length; }
+  /** What a target pays now, as a multiple of its first level. */
+  targetMult(id: TargetId, level = this.target(id)) { return 1 + TARGET[id].top * (1 - TARGET_CURVE ** Math.max(0, level - 1)); }
+  /** Levels bought across all targets. */
+  targetLevels() { return TARGETS.reduce((n, d) => n + Math.max(0, this.target(d.id) - 1), 0); }
+  targetCost(id: TargetId) { const d = TARGET[id], l = this.target(id); return Math.ceil(d.cost * d.growth ** Math.max(0, l - 1)); }
+  /** A target that has been earned but has not made its entrance. The app opens it when the player is there to see it. */
+  nextTarget(): TargetId | null { const d = TARGETS.find((t) => !this.target(t.id)); return d && this.s.lifeTin >= d.open ? d.id : null; }
+  /** Those that have turned up, and the one coming next. */
+  targetVisible(i: number) { return i === 0 || this.target(TARGETS[i - 1]!.id) > 0; }
+  /** The next level that brings more than pay, and what it brings. */
+  targetNext(id: TargetId): { at: number; brings: string } | null {
+    const i = this.stepsOf(id), at = TARGET_STEPS[i];
+    return at ? { at, brings: TARGET[id].steps[i]! } : null;
+  }
+  yard(): YardPlan {
+    const open = (id: TargetId) => this.target(id) > 0, coin = this.stepsOf('coin');
+    return {
+      cans: open('can') ? 4 + this.stepsOf('can') : 0, plates: open('plate') ? 2 + this.stepsOf('plate') : 0,
+      balloonEvery: open('balloon') ? TUNE.balloonEvery * [1, 0.8, 0.6, 0.45, 0.35][this.stepsOf('balloon')]! : 0,
+      coinTier: open('coin') ? Math.min(3, 1 + coin) as 1 | 2 | 3 : 0, coinEvery: TUNE.coinEvery * (coin >= 4 ? 0.5 : 1),
+      coinSeconds: TUNE.coinSeconds + (coin >= 3 ? 1 : 0), coinShot: TUNE.coinShot,
+    };
+  }
+  gunLook() { return gunLook(this.s.rig); }
+  gunName() { return GUN_LOOKS[this.gunLook()]!.name; }
+  gunNext() { return GUN_LOOKS[this.gunLook() + 1] ?? null; }
+  rigCost() { return Math.ceil(GUN_COST * GUN_GROWTH ** this.s.rig); }
 
   helperCost(id: string, n = 1) {
     const c = HELPER[id].cost * this.mods().cost * GROWTH ** this.owned(id);
@@ -111,7 +147,9 @@ export class Game {
     return Math.max(0, n);
   }
   nextMilestone(id: string) { return MILESTONES.find((m) => m > this.owned(id)) ?? null; }
-  helperVisible(i: number) { return i < 2 || this.owned(HELPERS[i].id) > 0 || this.owned(HELPERS[i - 1].id) > 0 || this.s.runTin >= HELPERS[i].cost * 0.5; }
+  /** Helpers come after the bullseyes: first you learn to shoot, then others do it for you. */
+  helpersOpen() { return this.target('plate') > 0 || this.s.prestiges > 0 || HELPERS.some((h) => this.owned(h.id) > 0); }
+  helperVisible(i: number) { return this.helpersOpen() && (i < 1 || this.owned(HELPERS[i].id) > 0 || this.owned(HELPERS[i - 1].id) > 0 || this.s.runTin >= HELPERS[i].cost * 0.5); }
   openUpgrades() { return UPGRADES.filter((u) => !this.s.upgrades.includes(u.id) && u.show(this.s)); }
   drillOpen(id: DrillId) { return this.s.lifeTin >= DRILL_UNLOCK[id] || !!this.s.drills[id]; }
   questOpen(id: QuestId) { return this.s.lifeTin >= QUEST_DEFS.find((q) => q.id === id)!.unlock || this.s.quests[id].plays > 0; }
@@ -160,9 +198,9 @@ export class Game {
     if (s.buffs.some((b) => b.left <= 0)) s.buffs = s.buffs.filter((b) => b.left > 0);
     this.slow(dt);
     s.stats.playSec += dt;
-    s.goldenIn -= dt;
+    if (this.target('golden')) s.goldenIn -= dt;
     if (s.goldenIn <= 0) {
-      s.goldenIn = (TUNE.goldenMin + this.rng() * (TUNE.goldenMax - TUNE.goldenMin)) * 0.94 ** this.shed('lanterns');
+      s.goldenIn = (TUNE.goldenMin + this.rng() * (TUNE.goldenMax - TUNE.goldenMin)) * 0.94 ** this.shed('lanterns') * (1 - 0.1 * this.stepsOf('golden'));
       this.emit({ t: 'golden' });
     }
     if ((this.autoIn -= dt) <= 0) { this.autoIn = 1; this.automate(); }
@@ -228,10 +266,17 @@ export class Game {
     this.sinceHit = 0;
     this.s.flow = Math.min(1, this.s.flow + TUNE.flowPerHit * (0.6 + 0.8 * q));
     this.train(r.kind, 0.6 + 0.8 * q);
-    return this.pay((r.kind === 'precision' ? 1.4 : 1) * (0.6 + 0.8 * q));
+    this.streak++; this.points = Math.min(1e4, this.points + 1 + q);
+    const lv = (r.target ? this.targetMult(r.target) : 1) * this.streakMult();
+    if (r.coin) { st.coins++; return this.pay(TUNE.coinPay[r.coin] * lv); }
+    return this.pay(lv * (r.kind === 'precision' ? 1.4 : 1) * (0.6 + 0.8 * q));
   }
-  miss() { this.s.stats.shots++; this.s.flow = Math.max(0, this.s.flow - 0.02); }
+  miss() { this.s.stats.shots++; this.streak = 0; this.points = 0; this.s.flow = Math.max(0, this.s.flow - 0.02); }
 
+  /** Points and hits in a row without a miss. Not saved: a streak belongs to one sitting. */
+  private points = 0;
+  streak = 0;
+  streakMult() { return 1 + Math.min(this.mods().streak, this.points * TUNE.streakPoint); }
   private trackAcc = 0;
   track(dt: number, onTarget: boolean): HitReward | null {
     if (!onTarget) return null;
@@ -245,17 +290,25 @@ export class Game {
     return this.pay(0.4);
   }
 
+  private boost(id: string, name: string, mult: number, sec: number) {
+    this.s.buffs = this.s.buffs.filter((b) => b.id !== id);
+    this.s.buffs.push({ id, name, mult, left: sec, total: sec });
+  }
+  /** A burst balloon: Flow to the top, a payout, and a short lift on everything. */
+  balloon(): GoldenReward {
+    const s = this.s, tin = this.shotValue() * TUNE.balloonHits * this.targetMult('balloon');
+    s.stats.pops++; s.stats.hits++; s.stats.shots++; s.flow = 1; this.sinceHit = 0;
+    this.earn(tin); this.train('tracking', 3);
+    this.boost('tailwind', 'Tailwind', TUNE.tailwind, TUNE.tailwindSec);
+    return { title: `+${fmt(tin)}`, text: `Tailwind: ${TUNE.tailwind}x tin for ${TUNE.tailwindSec} seconds` };
+  }
   golden(): GoldenReward {
-    const s = this.s, g = 1 + 0.3 * this.perk('gilded'), r = this.rng();
+    const s = this.s, up = this.targetMult('golden'), g = (1 + 0.3 * this.perk('gilded')) * Math.min(TUNE.goldenLong, 1 + 0.16 * Math.max(0, this.target('golden') - 1)), r = this.rng();
     s.stats.golden++;
-    const boost = (id: string, name: string, m: number, sec: number) => {
-      s.buffs = s.buffs.filter((b) => b.id !== id);
-      s.buffs.push({ id, name, mult: m, left: sec, total: sec });
-    };
-    if (r < 0.4) { boost('frenzy', 'Tin Rush', 5, 30 * g); return { title: 'Tin Rush', text: `5x tin for ${Math.round(30 * g)} seconds` }; }
-    if (r < 0.55) { boost('hands', 'Hot Hands', 10, 20 * g); return { title: 'Hot Hands', text: `Your shots pay 10x for ${Math.round(20 * g)} seconds` }; }
+    if (r < 0.4) { this.boost('frenzy', 'Tin Rush', TUNE.rushMult, TUNE.rushSec * g); return { title: 'Tin Rush', text: `${TUNE.rushMult}x tin for ${Math.round(TUNE.rushSec * g)} seconds` }; }
+    if (r < 0.55) { this.boost('hands', 'Hot Hands', TUNE.handsMult, TUNE.handsSec * g); return { title: 'Hot Hands', text: `Your shots pay ${TUNE.handsMult}x for ${Math.round(TUNE.handsSec * g)} seconds` }; }
     if (r < 0.65) { s.tickets++; return { title: 'Free Ticket', text: 'One side-quest ticket' }; }
-    const tin = Math.max(this.shotValue() * 25, this.baseTps() * TUNE.windfallSec) * g;
+    const tin = Math.max(this.shotValue() * 25, this.baseTps() * TUNE.windfallSec) * g * up;
     this.earn(tin);
     return { title: 'Windfall', text: `+${fmt(tin)} tin` };
   }
@@ -310,17 +363,75 @@ export class Game {
   // ---------- Buying ----------
   buyHelper(id: string, n: number): boolean {
     const c = this.helperCost(id, n), before = this.owned(id);
-    if (!Number.isInteger(n) || n < 1 || c > this.s.tin) return false;
+    if (!Number.isInteger(n) || n < 1 || c > this.s.tin || !this.helpersOpen()) return false;
     this.s.tin -= c; this.s.helpers[id] = before + n; this.dirty();
     const m = MILESTONES.filter((k) => k > before && k <= before + n).pop();
     if (m) this.emit({ t: 'milestone', id, count: m });
     this.emit({ t: 'helpers' });
     return true;
   }
+  /** The buy that pays for itself soonest, counting the wait. Drives the quick-buy key. */
+  suggest(): { kind: 'helper' | 'upgrade' | 'rig' | 'target'; id: string; name: string; cost: number } {
+    const tps = Math.max(0.5, this.tps()), base = this.baseTps(), shot = this.shotValue();
+    let best = { kind: 'rig' as 'helper' | 'upgrade' | 'rig' | 'target', id: '', name: 'Popgun', cost: this.rigCost() }, bestT = Infinity;
+    const offer = (o: typeof best, gain: number) => {
+      const t = Math.max(0, o.cost - this.s.tin) / tps + o.cost / Math.max(1e-9, gain);
+      if (t < bestT) { bestT = t; best = o; }
+    };
+    const m = this.mods();
+    for (const d of TARGETS) {
+      const l = this.target(d.id), o = { kind: 'target' as const, id: d.id, name: d.name, cost: this.targetCost(d.id) };
+      if (!l) break;
+      offer(o, (base + shot) * TUNE.targetAll / (1 + TUNE.targetAll * this.targetLevels()) + shot * (this.targetMult(d.id, l + 1) - this.targetMult(d.id, l)) * { can: 0.8, plate: 0.5, balloon: TUNE.balloonHits / TUNE.balloonEvery, golden: 0.15, coin: 0.5 }[d.id]);
+    }
+    offer({ kind: 'rig', id: '', name: 'Popgun', cost: this.rigCost() }, (this.rigValue(this.s.rig + 1) - this.rigValue()) * m.all * m.shot);
+    HELPERS.forEach((h, i) => {
+      if (!this.helperVisible(i)) return;
+      const n = this.owned(h.id), r = this.helperRate(h.id);
+      offer({ kind: 'helper', id: h.id, name: h.name, cost: this.helperCost(h.id) }, r + (this.nextMilestone(h.id) === n + 1 ? n * r : 0));
+    });
+    for (const u of this.openUpgrades()) {
+      const f = u.fx;
+      offer({ kind: 'upgrade', id: u.id, name: u.name, cost: u.cost }, f.t === 'helper' ? this.owned(f.id) * this.helperRate(f.id) * (f.x - 1) : f.t === 'all' ? (base + shot) * (f.x - 1) : f.t === 'shot' ? shot * (f.x - 1) : f.t === 'streak' ? shot * f.add * 0.5 : shot * 0.5 + base * 0.05);
+    }
+    return best;
+  }
+  /** Something in the shop or the yard is within reach. */
+  canAfford(): boolean {
+    const t = this.s.tin;
+    return t >= this.rigCost() || HELPERS.some((h, i) => this.helperVisible(i) && t >= this.helperCost(h.id)) || this.openUpgrades().some((u) => t >= u.cost) || TARGETS.some((d) => this.target(d.id) > 0 && t >= this.targetCost(d.id));
+  }
+  /** The quick-buy key. Needs the Quick Hands perk. */
+  buySuggested(): boolean {
+    if (!this.perk('quick')) return false;
+    const o = this.suggest();
+    return o.kind === 'rig' ? this.buyRig() : o.kind === 'target' ? this.buyTarget(o.id as TargetId) : o.kind === 'helper' ? this.buyHelper(o.id, 1) : this.buyUpgrade(o.id);
+  }
   buyRig(): boolean {
     const c = this.rigCost();
     if (c > this.s.tin) return false;
     this.s.tin -= c; this.s.rig++; this.dirty();
+    const look = GUN_LOOKS.find((l) => l.at === this.s.rig);
+    if (look) this.emit({ t: 'gun', name: look.name });
+    return true;
+  }
+  /** The entrance is over: it is in the yard from now on, for good. */
+  openTarget(id: TargetId): boolean {
+    if (this.nextTarget() !== id) return false;
+    this.s.targets[id] = 1; this.dirty();
+    if (id === 'golden') this.s.goldenIn = 6; // show it off soon
+    this.emit({ t: 'target', id, level: 1, brings: '' });
+    return true;
+  }
+  buyTarget(id: TargetId): boolean {
+    const i = TARGETS.findIndex((t) => t.id === id);
+    if (i < 0 || !this.target(id)) return false;
+    const c = this.targetCost(id);
+    if (c > this.s.tin) return false;
+    this.s.tin -= c;
+    const level = this.s.targets[id] = this.target(id) + 1; this.dirty();
+    const step = TARGET_STEPS.indexOf(level);
+    if (step >= 0) this.emit({ t: 'target', id, level, brings: TARGETS[i]!.steps[step]! });
     return true;
   }
   buyUpgrade(id: string): boolean {
@@ -354,6 +465,7 @@ export class Game {
     if (g < 1) return 0;
     s.ribbons += g; s.ribbonsEver += g; s.prestiges++;
     s.tin = 0; s.runTin = 0; s.helpers = {}; s.upgrades = []; s.rig = 0; s.flow = 0; s.buffs = [];
+    for (const k of Object.keys(s.targets)) s.targets[k] = Math.min(1, s.targets[k]!); // the toys stay, their levels do not
     this.arrive();
     this.dirty();
     const z = [...ZONES].reverse().find((x) => this.zoneOpen(x.id))!;

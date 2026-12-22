@@ -1,21 +1,23 @@
 import type { GameState, Settings } from './types';
 import { ZONES } from '../content/meta';
+import { TARGETS } from '../content/targets';
+import { gunFromFine } from '../content/gun';
 
 export const DEFAULT_SETTINGS: Settings = {
-  master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90,
+  master: 0.7, aimMode: 'fps', sensitivity: 0.05, fov: 90,
   crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 },
-  reducedMotion: false, quality: 'high', notation: 'suffix',
+  reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false,
 };
 
 export function newState(now: number): GameState {
   return {
-    v: 1, tin: 0, runTin: 0, lifeTin: 0, helpers: {}, upgrades: [], rig: 0,
+    v: 1, tin: 0, runTin: 0, lifeTin: 0, helpers: {}, upgrades: [], rig: 0, yard: 2, targets: {},
     xp: { speed: 0, precision: 0, tracking: 0 }, flow: 0, drills: {},
     quests: { fishing: { xp: 0, plays: 0, best: 0 }, leaves: { xp: 0, plays: 0, best: 0 }, fireflies: { xp: 0, plays: 0, best: 0 }, darts: { xp: 0, plays: 0, best: 0 } },
     res: { fish: 0, mulch: 0, glow: 0, chalk: 0 }, shed: {}, found: {},
     tickets: 2, ticketT: 0, ribbons: 0, ribbonsEver: 0, perks: {}, prestiges: 0,
-    zone: 'backyard', buffs: [], goldenIn: 60, todo: 0, achievements: [],
-    stats: { shots: 0, hits: 0, bulls: 0, trackSec: 0, golden: 0, playSec: 0, bestTps: 0, startedAt: now },
+    zone: 'backyard', buffs: [], goldenIn: 60, todo: 0, achievements: [], seen: [],
+    stats: { shots: 0, hits: 0, bulls: 0, trackSec: 0, golden: 0, pops: 0, coins: 0, playSec: 0, bestTps: 0, startedAt: now },
     settings: structuredClone(DEFAULT_SETTINGS), savedAt: now,
   };
 }
@@ -41,7 +43,7 @@ function merge<T>(base: T, saved: unknown): T {
 function repair(s: GameState): GameState {
   if (!ZONES.some((z) => z.id === s.zone)) s.zone = 'backyard';
   s.buffs = s.buffs.filter((b) => isObj(b) && Number.isFinite(b.mult) && Number.isFinite(b.left));
-  for (const k of ['helpers', 'shed', 'perks', 'found'] as const) {
+  for (const k of ['helpers', 'shed', 'perks', 'found', 'targets'] as const) {
     s[k] = Object.fromEntries(Object.entries(s[k]).filter(([, n]) => Number.isInteger(n) && n >= 0));
   }
   return s;
@@ -52,7 +54,14 @@ export const serialize = (s: GameState) => JSON.stringify(s);
 export function deserialize(json: string, now: number): GameState {
   const raw: unknown = JSON.parse(json);
   if (!isObj(raw) || raw.v !== 1) throw new Error('Not a PLINK save');
-  return repair(merge(newState(now), raw));
+  const s = merge(newState(now), raw);
+  // Saves from before targets had levels keep every target they had already earned enough for.
+  if (!isObj(raw.targets)) for (const t of TARGETS) if (s.lifeTin >= t.open) s.targets[t.id] = 1;
+  if (raw.yard !== 2) { // small levels: keep what was paid for, in big ones
+    s.yard = 2; s.rig = gunFromFine(Math.max(0, s.rig));
+    for (const k of Object.keys(s.targets)) if (s.targets[k]! > 1) s.targets[k] = 1 + Math.floor((s.targets[k]! - 1) / 4);
+  }
+  return repair(s);
 }
 export const exportCode = (s: GameState) => 'PLINK1:' + btoa(unescape(encodeURIComponent(serialize(s))));
 export function importCode(code: string, now: number): GameState {

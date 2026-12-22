@@ -42,6 +42,34 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
     s.connect(fl).connect(env(t, vol * (o.volume ?? 1), 0.002, dur, o.pan ?? 0));
     s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
+  /** Noise that climbs and then stops dead. */
+  function swell(o: Opts, dur: number, vol: number, f: number, to: number) {
+    const t = ctx!.currentTime, s = ctx!.createBufferSource(), fl = ctx!.createBiquadFilter();
+    s.buffer = noise; fl.type = 'bandpass'; fl.Q.value = 1.5;
+    fl.frequency.setValueAtTime(f, t); fl.frequency.exponentialRampToValueAtTime(to, t + dur);
+    s.connect(fl).connect(env(t, vol * (o.volume ?? 1), dur * 0.95, dur * 0.05, o.pan ?? 0));
+    s.start(t, Math.random()); s.stop(t + dur + 0.02);
+  }
+  /** A let-go balloon: a pinched, fluttering squeal that wanders, sinks and fades as it flies away. */
+  function squeal(o: Opts, dur: number) {
+    const t = ctx!.currentTime, p = o.pitch ?? 1, osc = ctx!.createOscillator(), fl = ctx!.createBiquadFilter(), g = ctx!.createGain();
+    const flutter = ctx!.createOscillator(), depth = ctx!.createGain();
+    osc.type = 'sawtooth'; fl.type = 'bandpass'; fl.Q.value = 2.5;
+    [900, 1500, 1150, 1750, 1250, 1500, 950, 1100, 620, 380].forEach((f, i, a) => {
+      const at = t + (i / (a.length - 1)) * dur, x = f * p * (0.94 + Math.random() * 0.12);
+      if (i) { osc.frequency.linearRampToValueAtTime(x, at); fl.frequency.linearRampToValueAtTime(x * 1.6, at); }
+      else { osc.frequency.setValueAtTime(x, at); fl.frequency.setValueAtTime(x * 1.6, at); }
+    });
+    flutter.frequency.setValueAtTime(34, t); flutter.frequency.linearRampToValueAtTime(15, t + dur);
+    depth.gain.value = 70; flutter.connect(depth).connect(osc.frequency);
+    const v = 0.36 * (o.volume ?? 1);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.03);
+    g.gain.setValueAtTime(v, t + dur * 0.4); g.gain.exponentialRampToValueAtTime(v * 0.12, t + dur * 0.95); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    const pan = ctx!.createStereoPanner(); pan.pan.value = Math.max(-1, Math.min(1, o.pan ?? 0));
+    osc.connect(fl).connect(g).connect(pan).connect(out);
+    osc.start(t); flutter.start(t); osc.stop(t + dur + 0.05); flutter.stop(t + dur + 0.05);
+    hiss({ ...o, pitch: 1 }, 3200, 0.7, dur * 0.7, 0.05);
+  }
   /** Inharmonic partials of a struck can. */
   const can = (o: Opts, f: number, vol: number, dur: number) => {
     tone(o, f, f * 0.995, dur, vol, 'sine'); tone(o, f * 2.76, f * 2.74, dur * 0.6, vol * 0.5, 'sine');
@@ -76,6 +104,23 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
     firefly: (o) => { tone(o, 1319, 1340, 0.32, 0.12); tone(o, 2637, 2660, 0.18, 0.05); },
     dart: (o) => { tone(o, 190, 70, 0.08, 0.32, 'triangle'); hiss(o, 1400, 1, 0.03, 0.22); },
     whoosh: (o) => hiss(o, 500, 0.9, 0.2, 0.16, 'bandpass', 0, 2200),
+    slam: (o) => { tone(o, 120, 38, 0.7, 0.8); hiss(o, 260, 0.7, 0.22, 0.6, 'lowpass'); can(o, 330, 0.12, 0.5); },
+    riser: (o) => { swell(o, 0.8, 0.22, 300, 3200); tone(o, 110, 520, 0.8, 0.07, 'sawtooth'); },
+    glass: (o) => {
+      hiss(o, 5200, 0.7, 0.09, 0.4, 'highpass');
+      for (let i = 0; i < 9; i++) { const f = 2100 + Math.random() * 3600; tone(o, f, f * 0.99, 0.12 + Math.random() * 0.2, 0.07, 'sine', i * 0.035 + Math.random() * 0.03); }
+    },
+    poof: (o) => { hiss(o, 900, 0.5, 0.35, 0.4, 'lowpass', 0, 200); tone(o, 210, 60, 0.18, 0.25); hiss(o, 3000, 0.6, 0.3, 0.08, 'bandpass', 0.05); },
+    deflate: (o) => {
+      tone(o, 760, 980, 0.09, 0.14, 'triangle'); hiss(o, 2600, 0.8, 1.1, 0.12, 'bandpass', 0.06, 700);
+      for (let i = 0; i < 9; i++) tone(o, 520 - i * 38, 400 - i * 32, 0.1, 0.11 - i * 0.006, 'sawtooth', 0.1 + i * 0.105);
+    },
+    squeal: (o) => squeal(o, 1.8),
+    splat: (o) => {
+      tone(o, 170, 48, 0.28, 0.5); hiss(o, 1100, 0.7, 0.3, 0.55, 'lowpass', 0, 240);
+      for (let i = 0; i < 7; i++) { const f = 240 + Math.random() * 260; tone(o, f, f * 2.1, 0.07, 0.13 - i * 0.012, 'sine', 0.16 + i * 0.09 + Math.random() * 0.04); }
+    },
+    cloth: (o) => { tone(o, 240, 100, 0.12, 0.3, 'triangle'); hiss(o, 1700, 0.7, 0.13, 0.45); },
   };
 
   return {

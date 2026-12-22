@@ -6,6 +6,7 @@ import { Game } from './core/game';
 import { deserialize, importCode, newState, serialize } from './core/state';
 import { fmt, setNotation } from './core/format';
 import { TUNE } from './content/meta';
+import { TARGET } from './content/targets';
 import { DRILLS } from './content/drills';
 import { createSfx } from './audio/sfx';
 import { createApp } from './ui/app';
@@ -25,7 +26,10 @@ function load(handed: unknown): GameState {
   const h = (handed as { save?: unknown } | null | undefined)?.save;
   if (typeof h === 'string') consider(h);
   try { const l = localStorage.getItem(KEY); if (l) consider(l); } catch { /* storage blocked */ }
-  if (!got && matchMedia('(prefers-reduced-motion: reduce)').matches) best.settings.reducedMotion = true;
+  if (!got) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) best.settings.reducedMotion = true;
+    if (!matchMedia('(any-pointer: fine)').matches) best.settings.aimMode = 'cursor';
+  }
   return best;
 }
 
@@ -43,17 +47,24 @@ function boot(handed: unknown) {
   };
   const restart = () => { saving = false; location.reload(); };
 
+  // `aiming` remembers that the player was in first person, so dialogs and side quests can hand the mouse back.
+  let aiming = false, lending = false, entrance = false;
+  function lendMouse() { if (document.pointerLockElement) { lending = true; range.captureMouse(false); } }
+
   const app = createApp(document.getElementById('app')!, game, sfx, {
     startDrill(d) {
-      if (drill || quest) return;
+      if (drill || quest || entrance) return;
       drill = d; app.focus(true);
       range.startDrill(d);
     },
     startQuest(id, practice) {
-      if (drill || quest) return;
+      if (drill || quest || entrance) return;
       if (!practice && !game.startQuest(id)) return;
       runQuest(id, practice);
     },
+    lendMouse,
+    returnMouse() { if (aiming && !quest) range.captureMouse(true); },
+    takeMouse() { range.captureMouse(true); },
     settingsChanged() { setNotation(game.s.settings.notation); range.applySettings(); save(); },
     importSave(code) {
       const s = importCode(code, Date.now());
@@ -65,18 +76,18 @@ function boot(handed: unknown) {
   const api: RangeApi = {
     settings: () => game.s.settings, sfx, zone: () => game.s.zone, helpers: () => game.s.helpers, flow: () => game.s.flow,
     hit: (r) => game.hit(r), miss: () => game.miss(), track: (dt, on) => game.track(dt, on),
-    golden() { return game.golden(); },
+    golden: () => game.golden(), balloon: () => game.balloon(), yard: () => game.yard(), gunLook: () => game.gunLook(), teachBalloon: () => game.s.stats.pops < 3,
     drillFinished(r) { const d = drill!; drill = null; app.focus(false); app.drillResult(d, r, game.finishDrill(r)); save(); },
     drillAborted() { drill = null; app.focus(false); },
-    pointerLockChanged: (l) => app.locked(l),
+    pointerLockChanged(l) { if (l) aiming = true; else if (!lending) aiming = false; lending = false; app.locked(l); },
   };
   const range = createRange(app.range, api);
 
   function runQuest(id: QuestId, practice: boolean) {
-    if (document.pointerLockElement) document.exitPointerLock();
+    lendMouse();
     range.setPaused(true);
     const end = () => { quest?.dispose(); quest = null; app.closeQuest(); sfx.loop('blower', 0); sfx.loop('reel', 0); range.setPaused(false); };
-    const host = app.openQuest(id, () => { if (!practice) game.s.tickets++; end(); }); // leaving early gives the ticket back
+    const host = app.openQuest(id, () => { if (!practice) game.s.tickets++; end(); if (aiming) range.captureMouse(true); }); // leaving early gives the ticket back
     quest = QUESTS[id].mount(host, {
       settings: () => game.s.settings, sfx, mastery: game.mastery(id), practice,
       finish(r) { end(); app.questResult(id, r, practice ? null : game.finishQuest(id, r)); save(); },
@@ -85,12 +96,30 @@ function boot(handed: unknown) {
 
   game.on((e) => {
     if (e.t === 'golden') {
-      if (document.hidden || drill || quest) game.s.goldenIn = 8; // wait until the player can see it
+      if (document.hidden || drill || quest || entrance) game.s.goldenIn = 8; // wait until the player can see it
       else range.spawnGolden(TUNE.goldenSeconds);
     }
     if (e.t === 'zone') range.setZone(e.id);
     if (e.t === 'helpers') range.refreshHelpers();
   });
+
+  // ---------- New targets ----------
+  // A target makes its entrance only in front of someone who is playing: aiming, not reading the shop or away from the desk.
+  let shotAt = -1e9, movedAt = -1e9, settled = 0;
+  app.range.addEventListener('pointerdown', () => { shotAt = performance.now(); }, true);
+  app.range.addEventListener('pointermove', () => { movedAt = performance.now(); }, true);
+  function arrivals(dt: number) {
+    const id = game.nextTarget(), now = performance.now();
+    if (!id || entrance) return;
+    const here = !document.hidden && !drill && !quest && !app.dialogOpen() && !app.shopOpen()
+      && (!!document.pointerLockElement || now - shotAt < 4000 || (game.s.settings.aimMode === 'cursor' && now - movedAt < 1500));
+    settled = here ? settled + dt : 0;
+    if (settled < (id === 'can' ? 2.5 : 0.8)) return;
+    settled = 0; entrance = true; app.focus(true);
+    const done = () => { if (!entrance) return; entrance = false; clearTimeout(late); game.openTarget(id); app.focus(false); app.tick(); save(); };
+    const late = setTimeout(done, 12_000); // never leave the player stuck behind the show
+    range.introduce(id, TARGET[id].title, TARGET[id].line, done);
+  }
 
   // ---------- Time ----------
   let last = Date.now(), uiIn = 0, saveIn = 10;
@@ -107,11 +136,11 @@ function boot(handed: unknown) {
   if (gap > 30) { const r = game.away(gap); if (gap > 60) app.away(r); }
 
   function frame() {
+    requestAnimationFrame(frame); // first, so a fault in one frame cannot stop the game
     const dt = advance();
     app.frame();
-    if ((uiIn -= dt) <= 0) { uiIn = 0.1; app.tick(); }
+    if ((uiIn -= dt) <= 0) { uiIn = 0.1; app.tick(); arrivals(0.1); }
     if ((saveIn -= dt) <= 0) { saveIn = 10; save(); }
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
   setInterval(() => { if (document.hidden) { advance(); document.title = `${fmt(game.s.tin)} tin · PLINK`; } }, 1000);
@@ -123,9 +152,15 @@ function boot(handed: unknown) {
     app.toast('Open in another tab', 'This one has stopped saving. Reload it to take over.');
   });
   addEventListener('keydown', (e) => {
-    if (drill || quest || app.dialogOpen() || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return;
-    const t = (['shop', 'drills', 'quests', 'shed', 'trip', 'almanac'] as const)[+e.key - 1];
-    if (t) app.show(t);
+    if (drill || quest || entrance || app.dialogOpen() || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return;
+    if (e.repeat) return;
+    const k = e.key.toLowerCase();
+    if (k === 'b') return app.quickBuy();
+    if (k === 'f') return app.usePrompt();
+    if (k === 'e') return app.shopOpen() ? app.closeShop() : app.canShop() ? app.openShop() : range.captureMouse(true);
+    if (e.key === 'Escape') return app.closeShop();
+    const t = (['yard', 'shop', 'drills', 'quests', 'shed', 'trip', 'almanac'] as const)[+e.key - 1];
+    if (t && app.tabOpen(t)) app.openShop(t);
   });
   hot?.snapshot(() => ({ save: serialize(Object.assign(game.s, { savedAt: Date.now() })) }));
 

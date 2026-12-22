@@ -3,15 +3,21 @@ import '@fontsource/bowlby-one';
 import '@fontsource-variable/figtree';
 import { DoubleSide, MeshBasicMaterial } from 'three';
 import { DRILLS } from '../content/drills';
-import type { DrillResult, RangeApi, Settings, ZoneId } from '../core/types';
+import type { DrillResult, RangeApi, Settings, YardPlan, ZoneId } from '../core/types';
 import { AIMERS, landed, moveTime, type Aimer } from './aimModel';
 import { Range } from './range';
+import type { Star } from './show';
+import { GUN_LOOKS } from '../content/gun';
+import { TARGETS } from '../content/targets';
 
-const settings: Settings = { master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 }, reducedMotion: false, quality: 'high', notation: 'suffix' };
+const settings: Settings = { master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 }, reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false };
 const IDS = ['kid', 'gnome', 'sprinkler', 'tennis', 'scarecrow', 'grandma', 'crow', 'vane', 'tractor', 'satellite'];
 const helpers: Record<string, number> = {};
-let zone: ZoneId = 'backyard', flow = 0.4, tacc = 0;
-const count = { hit: 0, miss: 0, track: 0, golden: 0, abort: 0, lock: '' };
+let zone: ZoneId = 'backyard', flow = 0.4, tacc = 0, teach = true, look = 0;
+/** What the core would allow. `NEW` is a fresh yard, `FULL` the most it can hold. */
+const NEW: YardPlan = { cans: 4, plates: 0, balloonEvery: 0, coinTier: 0, coinEvery: 6.5, coinSeconds: 5, coinShot: 0.35 }, OLD: YardPlan = { ...NEW, plates: 2, balloonEvery: 25 }, FULL: YardPlan = { ...NEW, cans: 8, plates: 6, balloonEvery: 8.75, coinTier: 3, coinEvery: 3.25 };
+const plan: YardPlan = { ...OLD }, kinds: Record<string, number> = {};
+const count = { hit: 0, miss: 0, track: 0, golden: 0, balloon: 0, coin: [0, 0, 0, 0], abort: 0, lock: '' };
 const results: DrillResult[] = [];
 const host = document.getElementById('host')!, bar = document.getElementById('bar')!, log = document.createElement('div'); log.id = 'log';
 let ac: AudioContext | null = null;
@@ -20,9 +26,10 @@ const pay = (k: number): { tin: number; crit: boolean; text: string } => { const
 const api: RangeApi = {
   settings: () => settings, zone: () => zone, helpers: () => helpers, flow: () => flow,
   sfx: { play: (n, o) => beep((n === 'plink' ? 700 : n === 'bull' ? 1200 : n === 'miss' ? 140 : 300) * (o?.pitch ?? 1), o?.volume ?? 1), loop: () => {} },
-  hit: (r) => { count.hit++; flow = Math.min(1, flow + 0.02); return pay(1 + r.quality); }, miss: () => { count.miss++; },
+  hit: (r) => { const n = r.target ?? 'none'; kinds[n] = (kinds[n] ?? 0) + 1; if (r.coin) { count.coin[r.coin]!++; const w = pay([0, 6, 12, 25][r.coin]!); count.hit++; return w; } count.hit++; flow = Math.min(1, flow + 0.02); return pay(1 + r.quality); }, miss: () => { count.miss++; },
   track: (dt, on) => { if (!on) return null; count.track += dt; tacc += dt; if (tacc < 0.2) return null; tacc -= 0.2; return pay(0.4); },
   golden: () => { count.golden++; return { title: 'Tin Rush', text: '5x tin for 30 seconds' }; },
+  balloon: () => { count.balloon++; teach = false; flow = 1; return { title: '+128K', text: 'Tailwind: 2x tin for 12 seconds' }; }, yard: () => plan, gunLook: () => look, teachBalloon: () => teach,
   drillFinished: (r) => { results.push(r); say(JSON.stringify(r)); }, drillAborted: () => { count.abort++; say('aborted'); }, pointerLockChanged: (l) => { count.lock += l ? '1' : '0'; },
 };
 const say = (s: string): void => { log.textContent = s; };
@@ -31,9 +38,19 @@ const range = new Range(host, api);
 const group = (name: string, items: [string, () => void][]): void => { const b = document.createElement('b'); b.textContent = name; bar.append(b); for (const [t, f] of items) { const e = document.createElement('button'); e.textContent = t; e.onclick = () => { ac ??= new AudioContext(); f(); }; bar.append(e); } };
 const setHelpers = (n: number): void => { for (const i of IDS) helpers[i] = n; range.refreshHelpers(); };
 const setZone = (z: ZoneId): void => { zone = z; range.setZone(z); };
+const free = (): any => (range as any).mode;
+const arrive = (): void => { const v = free().visitor; if (v && !v.t) v.arrive(); };
+const coin = (t: 1 | 2 | 3): any => free().mint?.start(t) ?? null;
+let dones = 0;
+const show = (id: Star): void => { const t = TARGETS.find((x) => x.id === id)!; range.introduce(id, t.title, t.line, () => { dones++; }); };
 const set = (p: Partial<Settings>): void => { Object.assign(settings, p); range.applySettings(); };
 group('Drill', DRILLS.map((d) => [d.name, () => range.startDrill(d)]));
 group('Zone', (['backyard', 'fair', 'quarry', 'boardwalk', 'moon'] as const).map((z) => [z, () => setZone(z)]));
+group('Coins', ([0, 1, 2, 3] as const).map((n) => [String(n), () => { plan.coinTier = n; }]));
+group('Yard', [['new', () => { Object.assign(plan, NEW); }], ['bullseyes', () => { plan.plates = 2; }], ['balloons', () => { plan.balloonEvery = 25; }], ['full', () => { Object.assign(plan, FULL); }]]);
+group('Gun', GUN_LOOKS.map((g, i) => [g.name, () => { look = i; }]));
+group('Now', [['balloon', () => arrive()], ['copper', () => coin(1)], ['silver', () => coin(2)], ['gold', () => coin(3)], ['teach', () => { teach = !teach; }], ['grab', () => range.captureMouse(true)], ['let go', () => range.captureMouse(false)]]);
+group('Entrance', TARGETS.map((t) => [t.name, () => show(t.id as Star)]));
 group('Helpers', [0, 1, 3, 12, 50].map((n) => [String(n), () => setHelpers(n)]));
 group('Set', [['cursor', () => set({ aimMode: 'cursor' })], ['fps', () => set({ aimMode: 'fps' })], ['high', () => set({ quality: 'high' })], ['low', () => set({ quality: 'low' })], ['calm', () => set({ reducedMotion: !settings.reducedMotion })], ['golden', () => range.spawnGolden(8)], ['pause', () => range.setPaused(true)], ['resume', () => range.setPaused(false)]]);
 bar.append(log);
@@ -103,6 +120,113 @@ const silhouette = (): Record<string, unknown>[] => {
   for (const [c, v] of kids) c.visible = v; for (const [m, v] of mesh) m.visible = v; R.scene.overrideMaterial = null; R.scene.fog = bg; white.dispose();
   return out;
 };
+/** Coins: how much of each one can be seen past the scenery (1 = all of it), and where they turned up. */
+const coinSight = (n = 40): Record<string, unknown> => {
+  const R = range as any, gl = cv.getContext('webgl2')!, m = new MeshBasicMaterial({ color: 0xff00ff, fog: false, side: DoubleSide, depthWrite: false }), low: unknown[] = [], spots = new Set<string>(); let sum = 0, seen = 0, none = 0;
+  for (let i = 0; i < n; i++) {
+    range.step(1 / 30); const c = coin(((i % 3) + 1) as 1 | 2 | 3);
+    if (!c) { none++; range.step(0.1); continue; }
+    c.pop = 0; range.step(0.001); range.step(0.001);
+    const p = range.probe().find((q) => q.t === c)!, old = c.mesh.material, s = Math.ceil(p.r) + 2, dpr = cv.width / R.w, w = Math.ceil(2 * s * dpr), px = new Uint8Array(w * w * 4);
+    c.mesh.material = m; c.spin.visible = c.glint.visible = false; R.renderer.render(R.scene, R.cam);
+    gl.readPixels(Math.floor((p.x - s) * dpr), Math.floor(cv.height - (p.y + s) * dpr), w, w, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let k = 0; for (let q = 0; q < px.length; q += 4) if (px[q]! > 200 && px[q + 1]! < 60 && px[q + 2]! > 200) k++;
+    c.mesh.material = old; c.spin.visible = c.glint.visible = true;
+    const f = k / (Math.PI * (p.r * dpr) ** 2); sum += f; seen++; spots.add(`${Math.round(p.x)},${Math.round(p.y)}`);
+    if (f < 0.85) low.push({ f: +f.toFixed(2), tier: c.tier, x: Math.round(p.x), y: Math.round(p.y), at: c.mesh.position.toArray().map((v: number) => +v.toFixed(1)) });
+    free().mint.drop();
+  }
+  m.dispose(); return { seen, none, mean: +(sum / Math.max(1, seen)).toFixed(3), spots: spots.size, low };
+};
+/** Coin clicks: centre, 90% of the way out, and 40% past the edge. */
+const coinClicks = (n = 30): Record<string, string> => {
+  const o: Record<string, string> = {};
+  for (const t of [1, 2, 3] as const) for (const [name, f] of [['centre', 0], ['edge', 0.9], ['beside', 1.4]] as const) {
+    let ok = 0, all = 0;
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 6; k++) range.step(1 / 30);
+      const c = coin(t); if (!c) { for (let k = 0; k < 12; k++) range.step(1 / 20); continue; }
+      for (let k = 0; k < 5 + (i % 9); k++) range.step(1 / 30);
+      const p = range.probe().find((q) => q.t === c); if (!p) continue;
+      const a = Math.random() * 6.3, x = p.x + Math.cos(a) * (f > 1 ? p.r * f + 1.5 : p.r * f), y = p.y + Math.sin(a) * (f > 1 ? p.r * f + 1.5 : p.r * f), was = count.coin[t]!;
+      send('pointermove', x, y); send('pointerdown', x, y); send('pointerup', x, y); all++;
+      if ((count.coin[t] === was + 1) === f < 1) ok++;
+      free().mint.drop();
+    }
+    o[`${t} ${name}`] = `${ok}/${all}`;
+  }
+  return o;
+};
+/** The balloon's whole life: tap, graze, wide miss, leak, hold to burst. */
+const balloonTest = (): Record<string, unknown> => {
+  const o: Record<string, unknown> = {}, R = range as any, run = (s: number): void => { for (let i = 0; i < s * 60; i++) range.step(1 / 60); }, get = (): any => range.probe().find((p) => p.kind === 'balloon'), c0 = { ...count };
+  arrive(); run(3.2); let p = get();
+  const at = (f: number): void => { p = get(); send('pointermove', p.x + p.r * f, p.y); send('pointerdown', p.x + p.r * f, p.y); send('pointerup', p.x + p.r * f, p.y); };
+  at(0); range.step(1 / 60); range.step(1 / 60); o.tap = { fill: +p.t.held.toFixed(2), wobble: +p.t.wob.toFixed(2), jet: R.fx.jet.visible, hits: count.hit - c0.hit, misses: count.miss - c0.miss }; run(0.3);
+  let was = p.t.held; at(1.4); o.graze = { filled: p.t.held > was, misses: count.miss - c0.miss }; run(0.1);
+  was = p.t.held; const h0 = count.hit, m0 = count.miss; at(2.6); o.wide = { filled: p.t.held > was, scored: count.hit - h0 + count.miss - m0 };
+  p = get(); send('pointermove', p.x, p.y); send('pointerdown', p.x, p.y); let held = 0; const t0 = count.track;
+  const follow = (s: number): void => { for (let i = 0; i < s * 60 && get(); i++) { p = get(); send('pointermove', p.x, p.y); range.step(1 / 60); held++; } };
+  follow(0.8); o.at08 = +(get()?.t.held ?? -1).toFixed(2); send('pointerup', p.x, p.y); run(1); o.afterLeak = +(get()?.t.held ?? -1).toFixed(2); p = get(); send('pointerdown', p.x, p.y); follow(3); send('pointerup', p.x, p.y);
+  o.burst = { calls: count.balloon - c0.balloon, heldSec: +(held / 60).toFixed(2), tracked: +(count.track - t0).toFixed(2), wind: R.fx.windLeft > 0 }; return o;
+};
+/** Each gun drawn alone: share of the view, nearest pixel to the crosshair, and how far the muzzle point is from the gun's own pixels. */
+const gunStats = (ax = 0.5, ay = 0.45): unknown[] => {
+  const R = range as any, gl = cv.getContext('webgl2')!, W = cv.width, H = cv.height, px = new Uint8Array(W * H * 4), out: unknown[] = [];
+  R.px = R.w * ax; R.py = R.h * ay; let base = 0;
+  for (let i = 0; i < GUN_LOOKS.length; i++) {
+    look = i; R.gun.change(i); for (let k = 0; k < 120; k++) R.step(1 / 60);
+    const kids = R.scene.children.filter((c: any) => c !== R.cam && !c.isLight), vis = kids.map((c: any) => c.visible); kids.forEach((c: any) => { c.visible = false; });
+    R.renderer.render(R.scene, R.cam); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); kids.forEach((c: any, k: number) => { c.visible = vis[k]; });
+    const tip = R.gun.muzzle(R.v.clone()).project(R.cam), tx = (tip.x * 0.5 + 0.5) * W, ty = (tip.y * 0.5 + 0.5) * H, cx = R.isCursor ? ax * W : W / 2, cy = R.isCursor ? (1 - ay) * H : H / 2;
+    let n = 0, near = 1e9, tipGap = 1e9;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = (y * W + x) * 4; if (px[o]! + px[o + 1]! + px[o + 2]! < 12) continue; n++; near = Math.min(near, Math.hypot(x - cx, y - cy)); tipGap = Math.min(tipGap, Math.hypot(x - tx, y - ty)); }
+    if (!i) base = n;
+    out.push({ gun: GUN_LOOKS[i]!.name, view: +((100 * n) / (W * H)).toFixed(2), vsFirst: +(n / base).toFixed(2), clear: Math.round((near / W) * R.w), tipGap: +tipGap.toFixed(1), tip: [Math.round((tx / W) * R.w), Math.round((1 - ty / H) * R.h)] });
+  }
+  look = 0; return out;
+};
+/** Chases played by `aimer`: how long they get, and whether every jump is on screen, new, and a fair flick away. */
+const chases = (n: number, who: number, tier: 1 | 2 | 3): Record<string, unknown> => {
+  const R = range as any, a = AIMERS[who]!, len: number[] = [], jumps: number[] = [], bad: unknown[] = []; let air = 0;
+  for (let i = 0; i < n; i++) {
+    free().mint.drop(); for (let k = 0; k < 60; k++) range.step(1 / 30);
+    if (!coin(tier)) { bad.push('no start'); continue; }
+    let best = 0, last: any = null, lp: any = null, guard = 0, x = R.w / 2, y = R.h / 2;
+    while ((free().mint.t || free().mint.hopping) && guard++ < 60) {
+      while (free().mint.hopping && guard++ < 60) range.step(1 / 60);
+      const c = free().mint.t; if (!c) break;
+      range.step(1 / 60); const p = range.probe().find((q) => q.t === c); if (!p) break;
+      const v = c.mesh.position.clone().sub(R.cam.position).normalize();
+      if (last && c.mesh.position.distanceTo(lp) > 0.01) { const deg = (Math.acos(Math.min(1, v.dot(last))) * 180) / Math.PI; jumps.push(deg); if (deg < 3 || deg > 35.5) bad.push(+deg.toFixed(1)); }
+      if (p.x < 10 || p.y < 10 || p.x > R.w - 10 || p.y > R.h * 0.92 || (R.w > 720 && p.x < 360 && p.y < 310) || (p.x > R.w - 330 && p.y > R.h - 86)) bad.push([p.x | 0, p.y | 0]);
+      if (c.mesh.position.z === -9.8) air++;
+      last = v; lp = c.mesh.position.clone();
+      let wait = a.react + moveTime(a, Math.hypot(p.x - x, p.y - y), p.r * 2) + a.dwell; while (wait > 0 && free().mint.t) { range.step(1 / 60); wait -= 1 / 60; }
+      if (!free().mint.t) break;
+      const ok = landed(a, 0.3), q = range.probe().find((z) => z.t === c)!; x = q.x + (ok ? 0 : q.r * 1.7); y = q.y;
+      send('pointermove', x, y); send('pointerdown', x, y); send('pointerup', x, y); if (free().mint.hopping || !free().mint.t) best = free().mint.chain;
+    }
+    len.push(best);
+  }
+  jumps.sort((p, q) => p - q); len.sort((p, q) => p - q);
+  return { mean: +(len.reduce((p, q) => p + q, 0) / len.length).toFixed(2), max: len.at(-1), zero: len.filter((k) => !k).length, jumps: jumps.length, jumpDeg: [0, 0.5, 1].map((f) => +(jumps[Math.floor(f * (jumps.length - 1))] ?? 0).toFixed(1)), air, bad };
+};
+/** Shoots every prop in the zone twice through the real input path. In free play neither `hit` nor `miss` may move. */
+const propShots = (): Record<string, unknown> => {
+  const R = range as any, o: Record<string, unknown> = {}, w = R.cam.position.clone();
+  for (const p of R.props.all) {
+    if (p.near && !R.props.low.visible) continue;
+    const n = o[p.kind] = (o[p.kind] ?? { seen: 0, hidden: 0, struck: 0, scored: 0 }) as Record<string, number>;
+    w.copy(p.at).project(R.cam); let x = (w.x * 0.5 + 0.5) * R.w; const y = (0.5 - w.y * 0.5) * R.h; if (p.kind === 'cloth') x += 5;
+    if (x < 2 || y < 2 || x > R.w - 2 || y > R.h - 2) { n.hidden!++; continue; }
+    const c = count.hit + count.miss, was = p.kind === 'cloth' ? p.holes : p.t;
+    send('pointermove', x, y); send('pointerdown', x, y); send('pointerup', x, y);
+    if ((p.kind === 'cloth' ? p.holes : p.t) === was) { n.hidden!++; continue; }
+    n.seen!++; n.struck!++; send('pointerdown', x, y); send('pointerup', x, y); n.scored! += count.hit + count.miss - c;
+  }
+  return o;
+};
 const failed: unknown[] = [];
 /** Real pointer clicks: dead centre, near the edge, and just outside. */
 const clicks = (): Record<string, string> => {
@@ -111,7 +235,7 @@ const clicks = (): Record<string, string> => {
     let ok = 0, n = 0;
     for (let k = 0; k < 60; k++) {
       for (let i = 0; i < 20; i++) range.step(1 / 30);
-      const all = range.probe().filter((p) => p.born && !p.down && p.kind !== 'balloon' && p.kind !== 'golden' && p.x > 40 && p.x < host.clientWidth - 40), p = all[k % (all.length || 1)];
+      const all = range.probe().filter((p) => p.born && !p.down && p.kind !== 'balloon' && p.kind !== 'golden' && p.kind !== 'coin' && p.x > 40 && p.x < host.clientWidth - 40), p = all[k % (all.length || 1)];
       if (!p) continue;
       const x = p.x + p.r * f * (k % 2 ? 1 : -1), a = { ...count };
       if (f > 1 && range.probe().some((q) => q.t !== p.t && Math.hypot(q.x - x, q.y - p.y) < q.r * 2.4)) continue;
@@ -125,5 +249,5 @@ const clicks = (): Record<string, string> => {
 /** Drive frames by timer when the pane throttles animation frames. */
 let ticker = 0;
 const drive = (on: boolean): void => { clearInterval(ticker); ticker = 0; range.setPaused(false); if (on) { cancelAnimationFrame((range as unknown as { raf: number }).raf); let last = performance.now(); ticker = window.setInterval(() => { const n = performance.now(), d = (n - last) / 1000; last = n; range.step(Math.min(0.1, d)); if (bot) play(); }, 8); } };
-Object.assign(window, { dev: { failed, bench, silhouette, clicks, drive, range, api, settings, count, results, send, set, setZone, setHelpers, drills: DRILLS, AIMERS, host,
+Object.assign(window, { dev: { propShots, show, chases, dones: () => dones, failed, gunStats, coinSight, coinClicks, balloonTest, arrive, coin, setTier: (n: 0 | 1 | 2 | 3) => { plan.coinTier = n; }, plan, NEW, OLD, FULL, kinds, setLook: (i: number) => { look = i; }, setTeach: (b: boolean) => { teach = b; }, bench, silhouette, clicks, drive, range, api, settings, count, results, send, set, setZone, setHelpers, drills: DRILLS, AIMERS, host,
   bot: (n: number | null) => { cancelAnimationFrame(bot); bot = 0; target = null; if (n !== null) { aimer = AIMERS[n]!; bot = requestAnimationFrame(play); } } } });

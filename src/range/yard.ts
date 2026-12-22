@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Builder, CAN_H, PAL, canGeometry } from './geo';
 import type { Fx } from './fx';
+import type { Perch } from './world';
 
 /** frac is the share of the visible half-width at that depth, so props hug the edges at any window shape. */
 interface Spot { f: number; z: number; y?: number; ry?: number }
@@ -189,6 +190,14 @@ export class Yard {
     this.canM.instanceMatrix.needsUpdate = true;
   }
 
+  /** Hats and hair a coin can balance on. */
+  perches(): Perch[] {
+    const out: Perch[] = [], top: Record<string, number> = { scarecrow: 2.36, grandma: 1.27, gnome: 0.68, kid: 1.13 };
+    if (!this.away) for (const k of this.kinds) { const y = top[k.d.id]; if (y) for (let i = 0; i < k.n; i++) if (k.pz[i]) out.push([k.px[i]!, y, k.pz[i]!]); }
+    return out;
+  }
+  /** Meshes that could stand in front of a coin. */
+  solids(): THREE.Object3D[] { return this.kinds.filter((k) => k.n && !k.d.move).map((k) => k.m); }
   private fire(k: Yard['kinds'][number]): void {
     const free: number[] = [];
     this.cans.forEach((c, i) => { if (c.down <= 0 && !c.claimed) free.push(i); });
