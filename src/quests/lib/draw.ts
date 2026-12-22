@@ -27,7 +27,7 @@ export function freeCanvas(...cs: (HTMLCanvasElement | null | undefined)[]) {
 }
 
 export function rr(g: G, x: number, y: number, w: number, h: number, r: number) {
-  g.beginPath(); g.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
+  g.beginPath(); g.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2)));
 }
 export function disc(g: G, x: number, y: number, r: number) { g.beginPath(); g.arc(x, y, Math.max(0, r), 0, TAU); g.fill(); }
 export function oval(g: G, x: number, y: number, rx: number, ry: number, rot = 0) {

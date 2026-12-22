@@ -188,12 +188,20 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
     let left = dt;
     while (left > 1e-5 && !dead && phase !== 'done') { const s = Math.min(left, 1 / 50); step(s); left -= s; }
   };
+  let faults = 0;
+  const fault = (e: unknown) => {
+    if (faults++ < 5) console.error(e);
+    for (let i = 0; i < 12; i++) g.restore(); // whatever the broken frame left open
+  };
   const loop = (now: number) => {
     raf = 0;
     if (dead || paused) return;
     const dt = clamp((now - last) / 1000, 0, 0.1); last = now;
-    if (!questDebug.manual) { advance(dt * questDebug.speed); if (!dead) frame(); }
-    if (!dead && !paused) raf = requestAnimationFrame(loop);
+    // Book the next frame first: a fault in one frame must never strand the player here with their haul.
+    raf = requestAnimationFrame(loop);
+    if (questDebug.manual) return;
+    try { advance(dt * questDebug.speed); } catch (e) { fault(e); }
+    if (!dead) try { frame(); } catch (e) { fault(e); }
   };
   const start = () => { if (!raf && !dead && !paused) { last = performance.now(); raf = requestAnimationFrame(loop); } };
 

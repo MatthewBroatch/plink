@@ -9,7 +9,8 @@ export const inv = (a: number, b: number, v: number) => clamp((v - a) / (b - a))
 export const smooth = (t: number) => { t = clamp(t); return t * t * (3 - 2 * t); };
 /** Frame-rate independent approach: returns the blend factor for `rate` per second. */
 export const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
-export const outBack = (t: number) => { t = clamp(t) - 1; return 1 + 2.7 * t * t * t + 1.7 * t * t; };
+/** Exactly 0 at 0: rounding used to leave it a hair below, and canvas throws on a negative radius. */
+export const outBack = (t: number) => { if (t <= 0) return 0; t = clamp(t) - 1; return 1 + 2.7 * t * t * t + 1.7 * t * t; };
 export const angDiff = (a: number, b: number) => {
   let d = (b - a) % TAU;
   if (d > Math.PI) d -= TAU; else if (d < -Math.PI) d += TAU;
