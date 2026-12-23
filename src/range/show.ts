@@ -14,6 +14,8 @@ const HERO: Record<Star, { a: number; b: number; ray: number; burst: string; chi
 };
 /** Every new enemy is announced in a higher key than the last. */
 const KEY: Record<Star, number> = { can: 1, plate: 2 ** (2 / 12), balloon: 2 ** (3 / 12), golden: 2 ** (5 / 12), coin: 2 ** (7 / 12) };
+/** Seconds from the hero's cut to the moment it hits the ground, or the glass. */
+const LANDS: Partial<Record<Star, number>> = { can: 0.4, golden: 0.6 };
 const CSS = `
 .rg-show>.rg-x,.rg-show>.rg-chase,.rg-show>.rg-tag,.rg-show>.rg-note,.rg-show>.rg-floats{display:none!important}
 .rg-boss{position:absolute;inset:0;overflow:hidden;font-family:'Bowlby One','Arial Black',sans-serif;color:#fbfaf3;contain:strict}
@@ -136,20 +138,23 @@ export class Show {
   /** Runs each cue once, in order. */
   private cues(list: readonly (readonly [number, () => void])[]): void { while (this.cue < list.length && this.due(list[this.cue]![0])) list[this.cue++]![1](); }
   private hit(power: number): void { if (!this.o.calm) this.shake = Math.max(this.shake, power); }
-  private boom(v: number): void { this.o.sfx.play('slam', { volume: 0.55 * v, pitch: 1.6 - 0.6 * v }); }
   private spray(x: number, y: number, z: number, n: number, speed: number, up = 1): void {
     for (const b of this.bits) { if (n <= 0) return; if (b.life > 0) continue; n--; const a = Math.random() * 6.283, u = Math.random() * 2 - 1, r = Math.sqrt(1 - u * u), k = speed * (0.4 + Math.random() * 0.8); b.p.set(x, y, z); b.v.set(Math.cos(a) * r * k, u * k + up, Math.sin(a) * r * k * 0.7 + 1); b.life = 0.7 + Math.random() * 0.7; b.s = 0.6 + Math.random() * 1.1; b.w = (Math.random() - 0.5) * 16; }
   }
   private script(): (readonly [number, () => void])[] {
-    const { sfx, star, calm } = this.o, pitch = KEY[star], horn = () => sfx.play('bossHorn', { pitch });
-    const list: (readonly [number, () => void])[] = [[0.14, () => { sfx.play('bossHit', { pitch }); this.hit(0.6); }], [0.3, horn], [0.62, horn], [0.7, () => { if (this.label) this.o.renderer.initTexture(this.label); }], [WHIP - 0.06, () => sfx.play('bossWhip', { pitch })], [CUT, () => sfx.play('bossReveal', { pitch })], [SLAM + 0.07 - 0.8, () => sfx.play('bossRise', { pitch })]];
+    const { sfx, star, calm } = this.o, pitch = KEY[star], lands = calm ? undefined : LANDS[star], stab = (volume: number, up: number) => () => sfx.play('bossStab', { volume, pitch: pitch * 2 ** (up / 12) });
+    const list: (readonly [number, () => void])[] = [[0.14, () => { sfx.play('bossHit', { pitch }); this.hit(0.6); }], [0.3, () => sfx.play('bossHorn', { pitch })], [0.7, () => { if (this.label) this.o.renderer.initTexture(this.label); }], [WHIP - 0.06, () => sfx.play('bossWhip', { pitch })], [SLAM + 0.07 - 0.8, () => sfx.play('bossRise', { pitch, volume: lands ? 0.8 : 1 })]];
+    // Something that falls is heard when it lands. Anything else is simply there.
+    if (lands) list.push([CUT + lands - 0.4, () => sfx.play('bossFall', { pitch })], [CUT + lands, () => { sfx.play('bossSmash', { pitch }); this.hit(1); }]); else list.push([CUT, () => sfx.play('bossReveal', { pitch })]);
+    // Two chords up to the name, tucked in after the dust where there is any.
+    if (star === 'can' && lands) list.push([SLAM + 0.07 - 0.32, stab(0.8, 0)], [SLAM + 0.07 - 0.16, stab(1, 2)]); else if (lands) list.push([SLAM + 0.07 - 0.16, stab(1, 2)]); else list.push([SLAM + 0.07 - 0.48, stab(0.78, 0)], [SLAM + 0.07 - 0.24, stab(1, 2)]);
     if (!calm) {
       const plink = (v: number, p: number) => () => sfx.play('plink', { volume: v, pitch: p }), at = (s: number, f: () => void): void => { list.push([CUT + s, f]); };
-      if (star === 'can') { at(0.05, () => sfx.play('whoosh', { volume: 0.9, pitch: 2.2 })); at(0.4, () => { this.boom(1); this.hit(1); plink(1.6, 0.3)(); this.spray(0, -1.5, 0.4, 46, 6, 4); }); at(0.55, plink(0.5, 0.32)); }
+      if (star === 'can') { at(0.05, () => sfx.play('whoosh', { volume: 0.9, pitch: 2.2 })); at(LANDS.can!, () => { plink(1.6, 0.3)(); this.spray(0, -1.5, 0.4, 46, 6, 4); }); at(0.55, plink(0.5, 0.32)); }
       if (star === 'plate') for (let i = 0; i < 10; i++) at(0.02 + 0.8 * (i / 10) ** 1.5, () => { sfx.play('trackTick', { volume: 2.4, pitch: 1.3 - i * 0.05 }); if (i % 3 === 0) sfx.play('whoosh', { volume: 0.4, pitch: 1.6 - i * 0.08 }); });
       if (star === 'plate') at(0.84, () => { sfx.play('bull', { volume: 1.2, pitch: 0.5 }); });
       if (star === 'balloon') for (const [i, s] of [0.02, 0.26, 0.5].entries()) at(s, () => { sfx.play('blower', { volume: 2.2, pitch: 1 + i * 0.35 }); sfx.play('whoosh', { volume: 0.8, pitch: 0.6 + i * 0.25 }); });
-      if (star === 'golden') { for (let i = 0; i < 4; i++) at(0.04 + i * 0.13, () => sfx.play('miss', { volume: 1.2 + i * 0.4, pitch: 0.6 + i * 0.05 })); at(0.6, () => { this.boom(1); this.hit(1); plink(1.2, 0.35)(); }); at(0.86, () => { sfx.play('dart', { volume: 1, pitch: 0.6 }); this.spray(0, -1.4, 0.4, 24, 4, 3); }); }
+      if (star === 'golden') { for (let i = 0; i < 4; i++) at(0.04 + i * 0.13, () => sfx.play('miss', { volume: 1.2 + i * 0.4, pitch: 0.6 + i * 0.05 })); at(LANDS.golden!, plink(1.2, 0.35)); at(0.86, () => { sfx.play('dart', { volume: 1, pitch: 0.6 }); this.spray(0, -1.4, 0.4, 24, 4, 3); }); }
       if (star === 'coin') for (let i = 1; i < BOUNCE.length - 1; i++) at(i * 0.12, () => { plink(1, 0.9 + i * 0.16)(); this.hit(0.18); const b = this.body.position; this.spray(b.x, b.y, b.z, 7, 3.5, 0.5); });
     }
     list.push([SLAM + 0.07, () => { sfx.play('bossTitle', { pitch }); this.hit(1); if (!calm) this.spray(0, -0.6, 1.2, 60, 7, 2.5); }]);

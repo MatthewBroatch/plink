@@ -1,5 +1,5 @@
 /** The hall and the players behind a NEW ENEMY entrance. A score (boss.ts) says who plays what, and when. */
-export type BossCue = 'bossIn' | 'bossHit' | 'bossHorn' | 'bossWhip' | 'bossReveal' | 'bossRise' | 'bossTitle' | 'bossOut';
+export type BossCue = 'bossIn' | 'bossHit' | 'bossHorn' | 'bossWhip' | 'bossReveal' | 'bossFall' | 'bossSmash' | 'bossRise' | 'bossStab' | 'bossTitle' | 'bossOut';
 export type Cue = { pitch?: number; volume?: number };
 export type Score = Record<BossCue, (o: Cue) => void>;
 export type MakeScore = (ctx: AudioContext, out: AudioNode, noise: AudioBuffer) => Score;

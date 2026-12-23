@@ -1,10 +1,10 @@
 import type { Sfx, SfxName } from '../core/types';
-import type { BossCue, MakeScore, Score } from './band';
+import type { BossCue, Score } from './band';
 import { createBoss } from './boss';
 
 type Opts = { pitch?: number; volume?: number; pan?: number };
-/** Everything is synthesised. Call resume() from a user gesture. `score` plays the NEW ENEMY entrances. */
-export function createSfx(volume: () => number, score: MakeScore = createBoss): Sfx & { resume(): void } {
+/** Everything is synthesised. Call resume() from a user gesture. */
+export function createSfx(volume: () => number): Sfx & { resume(): void } {
   let ctx: AudioContext | null = null, out: GainNode, noise: AudioBuffer, boss: Score;
   const last: Partial<Record<SfxName, number>> = {};
   const loops: Record<string, { g: GainNode; f: BiquadFilterNode; o?: OscillatorNode }> = {};
@@ -18,7 +18,7 @@ export function createSfx(volume: () => number, score: MakeScore = createBoss): 
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    boss = score(ctx, out, noise);
+    boss = createBoss(ctx, out, noise);
   }
 
   function env(at: number, vol: number, attack: number, decay: number, pan: number) {
@@ -99,7 +99,6 @@ export function createSfx(volume: () => number, score: MakeScore = createBoss): 
     firefly: (o) => { tone(o, 1319, 1340, 0.32, 0.12); tone(o, 2637, 2660, 0.18, 0.05); },
     dart: (o) => { tone(o, 190, 70, 0.08, 0.32, 'triangle'); hiss(o, 1400, 1, 0.03, 0.22); },
     whoosh: (o) => hiss(o, 500, 0.9, 0.2, 0.16, 'bandpass', 0, 2200),
-    slam: (o) => { tone(o, 120, 38, 0.7, 0.8); hiss(o, 260, 0.7, 0.22, 0.6, 'lowpass'); can(o, 330, 0.12, 0.5); },
     glass: (o) => {
       hiss(o, 5200, 0.7, 0.09, 0.4, 'highpass');
       for (let i = 0; i < 9; i++) { const f = 2100 + Math.random() * 3600; tone(o, f, f * 0.99, 0.12 + Math.random() * 0.2, 0.07, 'sine', i * 0.035 + Math.random() * 0.03); }
