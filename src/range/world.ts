@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { ZoneId } from '../core/types';
-import type { Cut, PropSpec } from './props';
+import type { SfxName, ZoneId } from '../core/types';
+import type { Cut, PropSpec, ToySpec } from './props';
 import { Builder, PAL, rng32 } from './geo';
 
 /** Where targets live. Every zone dresses the same spots, so aim skills carry over. */
@@ -45,6 +45,9 @@ interface Ctx { b: Builder; g: THREE.Group; mat: THREE.Material; moves: Move[]; 
 /** A sheet of glass on something placed with Builder.at(px, 0, pz, ry, s). Behind it the scenery needs a dark opening. */
 const glass = (c: Ctx, px: number, pz: number, ry: number, s: number, x: number, y: number, z: number, w: number, h: number, turn = 0, rx = 0, round = false): void => { const p = on(px, pz, ry, s, x, y, z); c.props.push({ kind: 'pane', x: p[0], y: p[1], z: p[2], ry: ry + turn, rx, w: w * s, h: h * s, round }); };
 const DARK = 0x1d2738;
+const toy = (c: Ctx, act: ToySpec['act'], x: number, y: number, z: number, o: Omit<ToySpec, 'kind' | 'act' | 'x' | 'y' | 'z'>): void => { c.props.push({ kind: 'toy', act, x, y, z, ...o }); };
+/** A tent with the air let out of it when it is shot. */
+const bigTop = (c: Ctx, x: number, z: number, r: number, h: number, a: number, k: number): void => toy(c, 'squash', x, 0, z, { make: (b) => tent(b, 0, 0, r, h, a, k), up: h * 0.85, r: r * 0.98, flat: 0.16, stay: 14, chips: [a, k, PAL.mustard], n: 20, word: 'PFFFFT', sound: [['deflate', 1, 0.62], ['cloth', 1, 0.6], ['poof', 0.5, 0.7]] });
 
 // ---------- Reusable props ----------
 function tree(b: Builder, x: number, z: number, s: number, leaf: number, r: () => number): void {
@@ -176,40 +179,46 @@ function fair(c: Ctx): void {
     const path = Math.abs(x + Math.sin(z * 0.3) * 0.7) < 2.4 && z < -11;
     return new THREE.Color(path ? 0xe6cd92 : 0x8fbb4c).multiplyScalar(0.94 + q * 0.12).getHex();
   });
-  // Counter with a striped skirt.
-  b.box(32, 0.09, 0.5, PAL.wood, 0, RAIL_Y - 0.045, RAIL_Z);
-  for (let i = 0; i < 64; i++) { const x = -15.75 + i * 0.5; b.box(0.5, 0.98, 0.05, i % 2 ? PAL.white : PAL.tomato, x, 0.55, RAIL_Z + 0.2).add(new THREE.CylinderGeometry(0.25, 0.25, 0.06, 8), i % 2 ? PAL.tomato : PAL.white, x, 1.02, RAIL_Z + 0.22, { rx: Math.PI / 2, sz: 0.7 }); }
-  posts(b, (x, y, z) => { b.cyl(0.36, 0.36, 0.1, 10, PAL.mustard, x, y - 0.05, z); for (let i = 0; i < 5; i++) b.cyl(0.215, 0.215, 0.16, 8, PAL.tomato, x, 0.2 + i * 0.38, z); }, 0.18, PAL.white);
-  for (const s of [-1, 1]) { b.cyl(0.09, 0.11, 4.6, 8, PAL.cobalt, s * 5.6, 2.3, LINE_Z).ico(0.2, 1, PAL.mustard, s * 5.6, 4.68, LINE_Z); }
+  // Counter with a striped skirt. Quiet colours all through the fair: red, white, blue and yellow belong to the tins.
+  const cream = 0xf1e6cc, plum = 0x76508c, mint = 0x86c7b3, lilac = 0xb39ad2, peach = 0xf0b48e;
+  b.box(32, 0.09, 0.5, 0xc99a68, 0, RAIL_Y - 0.045, RAIL_Z);
+  // The scallops hang from under the shelf and stand clear of the skirt, so no two faces ever share a plane.
+  for (let i = 0; i < 64; i++) { const x = -15.75 + i * 0.5; b.box(0.5, 1.0, 0.05, i % 2 ? cream : plum, x, 0.54, RAIL_Z + 0.12).add(new THREE.CylinderGeometry(0.248, 0.248, 0.03, 12, 1, false, -Math.PI / 2, Math.PI), i % 2 ? 0x8d64a4 : 0xfff6df, x, RAIL_Y - 0.095, RAIL_Z + 0.2, { rx: Math.PI / 2 }); }
+  posts(b, (x, y, z) => { b.cyl(0.36, 0.36, 0.1, 10, 0xc99a68, x, y - 0.05, z).cyl(0.23, 0.23, 0.1, 8, cream, x, y - 0.24, z); }, 0.18, plum);
+  for (const s of [-1, 1]) { b.cyl(0.09, 0.11, 4.6, 8, plum, s * 5.6, 2.3, LINE_Z).ico(0.2, 1, PAL.mustard, s * 5.6, 4.68, LINE_Z); }
   const flags = [PAL.tomato, PAL.white, PAL.mustard, PAL.cobalt];
   sag(b, -5.6, 5.6, LINE_Y + 0.03, LINE_Z, 0.03, 0.014, PAL.white);
   bunting(b, -5.6, 4.6, 5.6, 4.6, LINE_Z, 0.2, 22, flags);
   bunting(b, -13, 5.6, -5.6, 4.6, LINE_Z - 1, 0.4, 14, flags); bunting(b, 5.6, 4.6, 13, 5.6, LINE_Z - 1, 0.4, 14, flags);
-  tent(b, -7.6, -17, 2.9, 2.6, PAL.tomato, PAL.white); tent(b, 8.2, -19, 3.4, 2.9, PAL.cobalt, PAL.white); tent(b, -16, -26, 4, 3.4, PAL.mustard, PAL.white); tent(b, 1.4, -31, 3.4, 3, PAL.tomato, PAL.mustard); tent(b, 19, -27, 3.6, 3, PAL.tomato, PAL.white);
+  for (const [x, z, R, h, a] of [[-7.6, -17, 2.9, 2.6, mint], [8.2, -19, 3.4, 2.9, lilac], [-16, -26, 4, 3.4, peach], [1.4, -31, 3.4, 3, mint], [19, -27, 3.6, 3, peach], [-17.5, -11, 2.7, 2.5, lilac], [17.5, -11.5, 2.7, 2.5, mint]] as const) bigTop(c, x, z, R, h, a, cream);
   // Ticket booth and popcorn cart.
   b.at(5.9, 0, -13.6, -0.3, 1, () => {
-    b.box(1.5, 1.1, 1.1, PAL.cobalt, 0, 0.55, 0).box(1.7, 0.1, 1.3, PAL.white, 0, 1.12, 0).box(1.7, 0.5, 1.3, PAL.tomato, 0, 2.35, 0).box(1.3, 0.32, 0.05, PAL.white, 0, 2.35, 0.67);
+    b.box(1.5, 1.1, 1.1, 0x4f8f86, 0, 0.55, 0).box(1.7, 0.1, 1.3, cream, 0, 1.12, 0).box(1.7, 0.5, 1.3, 0x4f8f86, 0, 2.35, 0);
     for (const [x, z] of [[-0.7, 0.5], [0.7, 0.5], [-0.7, -0.5], [0.7, -0.5]] as const) b.box(0.09, 1.2, 0.09, PAL.white, x, 1.6, z);
   });
   b.at(-5.7, 0, -13.2, 0.4, 1, () => {
-    b.box(1.2, 0.7, 0.8, PAL.tomato, 0, 0.75, 0).box(1.0, 0.75, 0.65, 0xffefb0, 0, 1.45, 0, { jitter: 0.12 }).box(1.3, 0.12, 0.9, PAL.mustard, 0, 1.88, 0);
+    b.box(1.2, 0.7, 0.8, plum, 0, 0.75, 0).box(1.3, 0.12, 0.9, 0xc99a68, 0, 1.88, 0); for (const x of [-0.55, 0.55]) for (const z of [-0.35, 0.35]) b.box(0.05, 0.75, 0.05, cream, x, 1.46, z);
     for (const s of [-1, 1]) b.add(new THREE.TorusGeometry(0.34, 0.05, 5, 12), PAL.white, 0.1, 0.36, s * 0.45);
-    for (let i = 0; i < 16; i++) b.ico(0.1, 0, PAL.white, (r() - 0.5) * 0.9, 1.6 + r() * 0.2, (r() - 0.5) * 0.7);
   });
+  toy(c, 'burst', -5.7, 1.1, -13.2, { ry: 0.4, up: 0.36, r: 0.55, n: 60, word: 'POP POP POP', chips: [0xfffaf0, 0xffe9ad, 0xfff3cf], sound: [['pop', 0.8, 1.5], ['pop', 0.6, 2], ['poof', 0.5, 1.5]],
+    make: (q) => { q.box(0.96, 0.5, 0.6, 0xffefb0, 0, 0.27, 0, { jitter: 0.12 }); for (let i = 0; i < 26; i++) q.ico(0.09 + q.rng() * 0.03, 0, i % 3 ? 0xfffaf0 : 0xffe9ad, (q.rng() - 0.5) * 0.84, 0.52 + q.rng() * 0.14, (q.rng() - 0.5) * 0.5); } });
+  // Prizes nobody has ever won, and a sign that says so.
+  { const p = on(5.9, -13.6, -0.3, 1, 0, 2.35, 0.69); toy(c, 'spin', ...p, { ry: -0.3, axis: 'x', up: 0, r: 0.42, chips: [cream, PAL.mustard], n: 6, sound: [['dart', 0.8, 0.8], ['whoosh', 0.6, 1.4]], make: (q) => { q.box(1.3, 0.36, 0.05, cream).box(1.16, 0.24, 0.07, plum); for (let i = 0; i < 5; i++) q.add(new THREE.CylinderGeometry(0.05, 0.05, 0.09, 5), PAL.mustard, -0.44 + i * 0.22, 0, 0, { rx: Math.PI / 2 }); } }); }
+  for (const [i, k] of [0xc58a5a, 0xf08a9b, 0x8d6a4a].entries()) { const p = on(5.9, -13.6, -0.3, 1, -0.48 + i * 0.48, 1.17, 0.3); toy(c, 'knock', ...p, { ry: -0.3, up: 0.27, r: 0.27, chips: [k, PAL.white, 0xfff4dd], n: 12, word: ['SQUEAK', 'OOF', 'SQUEAK'][i]!, sound: [['yelp', 0.35, 1.7], ['cloth', 0.6, 1.3]],
+    make: (q) => { q.ico(0.16, 1, k, 0, 0.16, 0).ico(0.13, 1, k, 0, 0.38, 0).ico(0.075, 1, 0xfff0d8, 0, 0.35, 0.09).ico(0.025, 0, 0x2a2228, 0, 0.375, 0.16); for (const s of [-1, 1]) q.ico(0.055, 1, k, s * 0.1, 0.48, 0).ico(0.065, 1, k, s * 0.15, 0.22, 0.06).ico(0.07, 1, k, s * 0.1, 0.06, 0.13).ico(0.02, 0, 0x2a2228, s * 0.05, 0.415, 0.115); } }); }
   // Ferris wheel.
   const w = new Builder(), R = 7.5, seats = 10;
-  w.add(new THREE.TorusGeometry(R, 0.16, 5, 30), PAL.white).add(new THREE.TorusGeometry(R * 0.7, 0.09, 5, 24), PAL.mustard).cyl(0.6, 0.6, 0.7, 10, PAL.tomato, 0, 0, 0, { rx: Math.PI / 2 });
+  w.add(new THREE.TorusGeometry(R, 0.16, 5, 30), PAL.white).add(new THREE.TorusGeometry(R * 0.7, 0.09, 5, 24), peach).cyl(0.6, 0.6, 0.7, 10, plum, 0, 0, 0, { rx: Math.PI / 2 });
   for (let i = 0; i < seats; i++) { const a = (i / seats) * Math.PI * 2; w.bar(0, 0, 0, Math.cos(a) * R, Math.sin(a) * R, 0, 0.07, PAL.white, 4); }
   const wheel = c.mesh(w, false); wheel.position.set(-9, 10, -46);
-  b.bar(-9, 10, -46.6, -12.5, 0, -46, 0.25, PAL.cobalt).bar(-9, 10, -46.6, -5.5, 0, -46, 0.25, PAL.cobalt);
+  b.bar(-9, 10, -46.6, -12.5, 0, -46, 0.25, plum).bar(-9, 10, -46.6, -5.5, 0, -46, 0.25, plum);
   const cars: THREE.Mesh[] = [];
-  const carCols = [PAL.tomato, PAL.mustard, PAL.lift];
+  const carCols = [peach, mint, lilac];
   const carGeo = carCols.map((k) => { const q = new Builder().box(1.3, 0.7, 1, k, 0, -0.9, 0).box(1.4, 0.12, 1.1, PAL.white, 0, -0.1, 0).bar(-0.6, -0.9, 0, -0.6, 0, 0, 0.04, PAL.white).bar(0.6, -0.9, 0, 0.6, 0, 0, 0.04, PAL.white).build(); c.own.push(q); return q; });
   for (let i = 0; i < seats; i++) { const m = new THREE.Mesh(carGeo[i % 3]!, c.mat); c.g.add(m); cars.push(m); }
-  c.moves.push((t) => {
-    wheel.rotation.z = t * 0.12;
-    cars.forEach((m, i) => { const a = t * 0.12 + (i / seats) * Math.PI * 2; m.position.set(-9 + Math.cos(a) * R, 10 + Math.sin(a) * R, -45.8); });
-  });
+  // The big wheel goes round by itself. Shot, it goes round a great deal faster.
+  const ride = (t: number): void => cars.forEach((m, i) => { const a = t + (i / seats) * Math.PI * 2; m.position.set(-9 + Math.cos(a) * R, 10 + Math.sin(a) * R, -45.8); }); ride(0);
+  toy(c, 'spin', -9, 10, -46, { obj: wheel, axis: 'z', idle: 0.12, turned: ride, up: 0, r: R + 0.9, chips: [peach, mint, lilac, cream], n: 16, word: 'WHEEEEE', sound: [['whoosh', 1, 0.7], ['yelp', 0.25, 1.5], ['yelp', 0.2, 1.9]] });
   for (let i = 0; i < 10; i++) tree(b, -34 + i * 7.6 + r() * 2, -44 - r() * 10, 1.7 + r() * 0.8, r() > 0.5 ? 0x6fae45 : 0x86b94a, r);
   for (let i = 0; i < 70; i++) b.box(0.1, 0.012, 0.07, flags[i % 4]!, (r() - 0.5) * 20, 0.012, -4 - r() * 9, { ry: r() * 6 });
   clouds(c, 0xfffaf0, 19);
@@ -225,8 +234,9 @@ function quarry(c: Ctx): void {
   b.ground(110, 80, 74, 54, -36, terr, (x, z, q) => new THREE.Color(strata[Math.round(terr(x, z) / 2.4) % 6]!).multiplyScalar(0.92 + q * 0.14).getHex());
   // Plank on oil drums.
   b.box(32, 0.1, 0.42, PAL.wood, 0, RAIL_Y - 0.05, RAIL_Z, { jitter: 0.05 });
-  const drum = [PAL.cobalt, PAL.tomato, PAL.mustard];
-  for (let i = 0; i < 14; i++) { const x = -15.6 + i * 2.4, k = drum[i % 3]!; b.cyl(0.36, 0.36, 1.05, 12, k, x, 0.525, RAIL_Z, { jitter: 0.03 }).cyl(0.385, 0.385, 0.05, 12, k, x, 0.35, RAIL_Z).cyl(0.385, 0.385, 0.05, 12, k, x, 0.72, RAIL_Z); }
+  const drum = [0x54749c, 0xb0664c, 0xc7a04c];
+  for (let i = 2; i < 11; i++) { const k = drum[i % 3]!; toy(c, 'squash', -15.6 + i * 2.4, 0, RAIL_Z, { up: 0.5, r: 0.46, flat: 0.62, stay: 0.5, chips: [k, 0xe0c492], n: 5, word: i % 3 ? undefined : 'BONG', sound: [['plink', 0.8, 0.3 + (i % 5) * 0.045], ['dart', 0.6, 0.6]],
+    make: (q) => { q.cyl(0.36, 0.36, 1.05, 12, k, 0, 0.525, 0, { jitter: 0.03 }).cyl(0.385, 0.385, 0.05, 12, k, 0, 0.35, 0).cyl(0.385, 0.385, 0.05, 12, k, 0, 0.72, 0); } }); }
   posts(b, (x, y, z) => b.box(0.85, 0.12, 0.7, 0xa87a49, x, y - 0.06, z), 0.3, 0xc99a5f, 6);
   // Crane mast and cable.
   for (const s of [-1, 1]) {
@@ -246,25 +256,37 @@ function quarry(c: Ctx): void {
   b.at(7.4, 0, -14.8, -2.75, 0.9, () => {
     b.box(3.2, 0.3, 1.5, PAL.rubber, 0, 0.7, 0).box(1, 1.2, 1.5, PAL.tomato, 1.2, 1.4, 0).box(0.2, 0.55, 1.3, DARK, 1.72, 1.65, 0).box(2, 0.9, 1.7, PAL.mustard, -0.5, 1.4, 0);
     for (const x of [-1, 1.1]) for (const z of [-0.75, 0.75]) b.cyl(0.45, 0.45, 0.35, 9, 0x2b2d33, x, 0.45, z, { rx: Math.PI / 2 });
-    for (let i = 0; i < 7; i++) rock(b, -1.1 + r() * 1.3, 1.95, (r() - 0.5) * 1.1, 0.35, PAL.stone, r);
   });
+  const rubble: readonly (readonly [SfxName, number, number])[] = [['dart', 1, 0.5], ['poof', 0.6, 0.8]];
+  { const p = on(7.4, -14.8, -2.75, 0.9, -0.5, 1.85, 0); toy(c, 'burst', ...p, { ry: -2.75, s: 0.9, up: 0.22, r: 0.8, n: 34, word: 'CRUNCH', chips: [PAL.stone, 0x8f8b82, 0xc4c0b6], sound: rubble, make: (q) => { for (let i = 0; i < 7; i++) rock(q, -0.7 + q.rng() * 1.4, 0.1, (q.rng() - 0.5) * 1.1, 0.35, PAL.stone, q.rng); } }); }
+  // Somebody left this lying about. Everything near it finds out.
+  b.box(1.1, 1.1, 1.0, PAL.wood, -4.15, 0.55, -14.6, { jitter: 0.05, ry: 0.2 }).box(1.16, 0.1, 1.06, PAL.woodDark, -4.15, 1.08, -14.6, { ry: 0.2 });
+  toy(c, 'burst', -4.15, 1.13, -14.6, { ry: 0.25, up: 0.34, r: 0.5, n: 60, boom: 17, word: 'BOOM', chips: [0xffd34a, 0xff8a2a, 0xb9824f, 0x4a444c], sound: [['bossSmash', 0.55, 1], ['poof', 1.4, 0.5]],
+    make: (q) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) q.cyl(0.115, 0.115, 0.62, 9, 0xd4452c, -0.24 + i * 0.24, 0.13 + j * 0.23, 0, { rx: Math.PI / 2 }).cyl(0.118, 0.118, 0.1, 9, 0xf6ead0, -0.24 + i * 0.24, 0.13 + j * 0.23, 0.1, { rx: Math.PI / 2 }); q.box(0.8, 0.06, 0.12, PAL.rubber, 0, 0.25, -0.1).bar(0, 0.46, 0.2, 0.1, 0.7, 0.24, 0.018, 0xe9e2cf, 4).ico(0.05, 0, 0xffd34a, 0.1, 0.72, 0.24); } });
   glass(c, 7.4, -14.8, -2.75, 0.9, 1.832, 1.65, 0, 1.3, 0.55, Math.PI / 2);
-  b.bar(9.5, 0.4, -19, 3.4, 4.6, -21.5, 0.35, PAL.metalDark, 4).bar(3.4, 0, -21.5, 3.4, 4.5, -21.5, 0.12, PAL.mustard).cone(2.4, 2.2, 9, 0xd9b27a, 2.6, 1.1, -21.5, { jitter: 0.06 });
+  b.bar(9.5, 0.4, -19, 3.4, 4.6, -21.5, 0.35, PAL.metalDark, 4).bar(3.4, 0, -21.5, 3.4, 4.5, -21.5, 0.12, PAL.mustard);
+  toy(c, 'squash', 3.4, 0, -16.6, { s: 0.72, up: 0.8, r: 1.2, flat: 0.4, stay: 9, n: 30, word: 'FLUMP', chips: [0xd9b27a, 0xe8cf9f, 0xc99f68], sound: [['poof', 1, 0.5], ['rustle', 3, 0.5]], make: (q) => { q.cone(2.4, 2.2, 9, 0xd9b27a, 0, 1.1, 0, { jitter: 0.06 }); } });
   for (let i = 0; i < 26; i++) { const s = r() > 0.5 ? 1 : -1; rock(b, s * (3.6 + r() * 7), 0.05, -11.5 - r() * 6, 0.16 + r() * 0.5, r() > 0.4 ? 0xc99f68 : PAL.stone, r); }
   for (let i = 0; i < 30; i++) rock(b, (r() - 0.5) * 20, 0, -4 - r() * 9, 0.05 + r() * 0.09, 0xb98d57, r);
-  for (let i = 0; i < 7; i++) b.at(-5.2 + (i % 4) * 0.5, 0, -8.4 + Math.floor(i / 4) * 0.4, 0, 1, () => b.cone(0.15, 0.42, 7, PAL.tomato, 0, 0.21, 0).cyl(0.075, 0.105, 0.09, 7, PAL.white, 0, 0.23, 0));
+  for (let i = 0; i < 7; i++) toy(c, 'knock', -5.2 + (i % 4) * 0.5, 0, -8.4 + Math.floor(i / 4) * 0.4, { up: 0.2, r: 0.23, n: 5, chips: [PAL.tomato, PAL.white], sound: [['pop', 0.6, 0.8], ['whoosh', 0.5, 1.3]], make: (q) => { q.cone(0.15, 0.42, 7, PAL.tomato, 0, 0.21, 0).cyl(0.075, 0.105, 0.09, 7, PAL.white, 0, 0.23, 0).box(0.32, 0.03, 0.32, PAL.tomato, 0, 0.015, 0); } });
   for (const [x, z, s] of [[-13, -23, 1.6], [13, -25, 1.4], [-18, -33, 2]] as const) pine(b, x, z, s, 0x5f8f4a, r);
   clouds(c, 0xfff7e8, 20);
 }
 
 function boardwalk(c: Ctx): void {
   const { b, g } = c, r = b.rng;
-  // Planks up to the rail, then sea.
-  b.box(60, 0.1, 16.6, 0x5a3b2a, 0, -0.17, -9);
-  for (let i = 0; i < 24; i++) for (let k = 0; k < 6; k++) b.box(5.96, 0.12, 0.66, k % 2 ? 0xb98560 : 0xae7a54, -15 + k * 6 + ((i * 7) % 5) * 1.2, -0.06, -1 - i * 0.7, { jitter: 0.07 });
+  // Planks up to the rail, then sea. The front runs on both ways until the haze takes it, so there is no end to look off.
+  b.box(260, 0.1, 40, 0x7d573f, 0, -0.17, 2.9);
+  for (let i = 0; i < 26; i++) for (let k = 0; k < 6; k++) b.box(5.96, 0.12, 0.66, k % 2 ? 0xb98560 : 0xae7a54, -15 + k * 6 + ((i * 7) % 5) * 1.2, -0.06, 0.4 - i * 0.7, { jitter: 0.07 });
+  for (let i = 0; i < 40; i++) for (const s of [-1, 1]) for (let k = 0; k < 3; k++) { const x0 = s < 0 ? -18 + ((i * 7) % 5) * 1.2 : 18 + ((i * 7) % 5) * 1.2; b.box(23.94, 0.12, 0.66, (k + i) % 2 ? 0xb98560 : 0xae7a54, x0 + s * (12 + k * 24), -0.06, 10.2 - i * 0.7, { jitter: 0.07 }); }
+  for (let i = 0; i < 14; i++) for (let k = 0; k < 3; k++) b.box(11.94, 0.12, 0.66, k % 2 ? 0xb98560 : 0xae7a54, -12 + k * 12 + ((i * 7) % 5) * 1.2, -0.06, 10.2 - i * 0.7, { jitter: 0.07 });
+  // Beach huts along the front, none of them up to code.
+  const huts = [0x7fb7a6, 0xd9a48c, 0x9aa7d0, 0xdcc48a, 0xb58fb0];
+  for (const s of [-1, 1]) for (let i = 0; i < 5; i++) { const k = huts[(i + (s > 0 ? 2 : 0)) % 5]!; toy(c, 'squash', s * (15.5 + i * 3.1), 0, -8.2 + (i % 2) * 0.25, { up: 1.2, r: 1.25, flat: 0.1, stay: 16, n: 26, word: 'CRASH', chips: [k, 0xf4ecd8, PAL.wood], sound: [['dart', 1.2, 0.5], ['cloth', 1, 0.5], ['snap', 0.5, 0.6]],
+    make: (q) => { q.box(2.1, 2, 1.9, k, 0, 1.05, 0).box(2.12, 0.1, 1.92, 0xf4ecd8, 0, 0.1, 0); for (let j = 0; j < 4; j++) q.box(0.22, 1.9, 0.03, 0xf4ecd8, -0.9 + j * 0.6, 1.05, 0.96); q.box(0.8, 1.5, 0.05, 0xf4ecd8, 0, 0.8, 0.99).box(0.66, 1.38, 0.06, k, 0, 0.78, 1.0).ico(0.05, 0, PAL.mustard, 0.22, 0.8, 1.06).add(new THREE.CylinderGeometry(0.001, 1.72, 0.95, 4, 1, false, Math.PI / 4), 0x6d5a6d, 0, 2.5, 0, { sz: 0.95 }).ico(0.09, 0, 0xf4ecd8, 0, 2.98, 0); } }); }
   const seaCols = [0x2f5f9a, 0x376ba6, 0x3f78b0, 0x5486b4, 0x7f8fb6, 0xb993a8];
   for (let i = 0; i < 9; i++) {
-    const w = new Builder(rng32(i + 3)), n = 26, L = 90 + i * 14, col = seaCols[Math.min(5, i)]!;
+    const w = new Builder(rng32(i + 3)), n = 70, L = 270, col = seaCols[Math.min(5, i)]!;
     const s = new THREE.Shape(); s.moveTo(-L / 2, -4);
     for (let k = 0; k <= n * 2; k++) s.lineTo(-L / 2 + (L * k) / (n * 2), (k % 2 ? 0.34 : 0) * (1 - i * 0.05));
     s.lineTo(L / 2, -4);
@@ -288,8 +310,8 @@ function boardwalk(c: Ctx): void {
     glim.instanceMatrix.needsUpdate = true;
   });
   // Railing with a flat top for the cans.
-  b.box(34, 0.1, 0.4, 0xf4ecd8, 0, RAIL_Y - 0.05, RAIL_Z).box(34, 0.07, 0.07, 0xf4ecd8, 0, 0.72, RAIL_Z).box(34, 0.07, 0.07, 0xf4ecd8, 0, 0.36, RAIL_Z);
-  for (let i = 0; i < 20; i++) b.box(0.16, 1.1, 0.16, 0xf4ecd8, -17.1 + i * 1.8, 0.55, RAIL_Z);
+  b.box(200, 0.1, 0.4, 0xf4ecd8, 0, RAIL_Y - 0.05, RAIL_Z).box(200, 0.07, 0.07, 0xf4ecd8, 0, 0.72, RAIL_Z).box(200, 0.07, 0.07, 0xf4ecd8, 0, 0.36, RAIL_Z);
+  for (let i = 0; i < 110; i++) b.box(0.16, 1.1, 0.16, 0xf4ecd8, -98.1 + i * 1.8, 0.55, RAIL_Z);
   posts(b, (x, y, z) => { b.cyl(0.3, 0.3, 0.09, 9, 0xf4ecd8, x, y - 0.045, z); for (let i = 0; i < 3; i++) b.add(new THREE.TorusGeometry(0.23, 0.05, 5, 10), 0xd8c08a, x, 1.2 + i * 0.09, z, { rx: Math.PI / 2 }); }, 0.21, 0x7a5236);
   // Lamp posts and string lights.
   for (const s of [-1, 1]) { b.cyl(0.07, 0.12, 4.7, 7, PAL.deep, s * 5.6, 2.35, LINE_Z).cyl(0.05, 0.32, 0.2, 8, PAL.deep, s * 5.6, 4.95, LINE_Z); }
@@ -301,18 +323,22 @@ function boardwalk(c: Ctx): void {
   const string = (x0: number, x1: number, y: number, d: number, k: number): void => { for (let i = 1; i < k; i++) { const u = i / k; bulbs.setMatrixAt(n++, m4.makeTranslation(x0 + (x1 - x0) * u, y - d * 4 * u * (1 - u) - 0.09, LINE_Z)); } };
   string(-12, -5.6, 4.6, 0.45, 13); string(5.6, 12, 4.6, 0.45, 13); string(-5.6, 5.6, 4.6, 0.2, 22);
   for (const s of [-1, 1]) bulbs.setMatrixAt(n++, m4.makeScale(2.6, 2.6, 2.6).setPosition(s * 5.6, 4.76, LINE_Z));
-  bulbs.count = n;
+  bulbs.count = n; c.props.push({ kind: 'bulbs', x: 0, y: 0, z: LINE_Z, mesh: bulbs, r: 0.075 });
   // Kiosk, deckchairs, sailboats, lighthouse, gulls.
   b.at(7.2, 0, -8.7, -0.7, 0.95, () => {
     b.box(2.2, 1.05, 1.5, PAL.mint, 0, 0.52, 0).box(2.4, 0.1, 1.8, PAL.white, 0, 1.08, 0);
     for (const [x, z] of [[-1, 0.7], [1, 0.7], [-1, -0.7], [1, -0.7]] as const) b.box(0.1, 1.3, 0.1, PAL.white, x, 1.7, z);
     for (let i = 0; i < 6; i++) b.box(0.42, 0.08, 2.1, i % 2 ? PAL.white : PAL.tomato, -1.05 + i * 0.42, 2.42, 0.1, { rx: 0.18 });
-    b.cone(0.22, 0.6, 8, 0xd9a05a, 0, 2.9, 0.3, { rx: Math.PI }).ico(0.26, 1, PAL.pink, 0, 3.3, 0.3);
+    b.cone(0.22, 0.6, 8, 0xd9a05a, 0, 2.9, 0.3, { rx: Math.PI });
   });
-  for (const [x, col] of [[-5.7, PAL.tomato], [-6.9, PAL.cobalt]] as const) b.at(x, 0, -7.7, 2.7, 1, () => { for (let i = 0; i < 5; i++) b.box(0.13, 0.03, 1.2, i % 2 ? PAL.white : col, -0.26 + i * 0.13, 0.5, 0, { rx: -0.65 }); b.bar(-0.35, 0, 0.4, -0.35, 0.95, -0.5, 0.03, PAL.wood).bar(0.35, 0, 0.4, 0.35, 0.95, -0.5, 0.03, PAL.wood).bar(-0.35, 0, -0.5, -0.35, 0.5, 0.35, 0.03, PAL.wood).bar(0.35, 0, -0.5, 0.35, 0.5, 0.35, 0.03, PAL.wood); });
+  { const p = on(7.2, -8.7, -0.7, 0.95, 0, 3.02, 0.3); toy(c, 'burst', ...p, { s: 0.95, up: 0.28, r: 0.3, n: 26, word: 'SPLAT', chips: [PAL.pink, 0xf7b3bf, 0xfff0f2], sound: [['splat', 0.7, 1.4]], make: (q) => { q.ico(0.26, 1, PAL.pink, 0, 0.28, 0).ico(0.05, 1, PAL.tomato, 0, 0.56, 0); } }); }
+  // Beach balls, left where they stopped.
+  for (const [x, z, s] of [[-4.1, -8.6, 1], [4.4, -9.1, 0.8], [-9.6, -8.9, 1.1]] as const) toy(c, 'knock', x, 0, z, { s, up: 0.3, r: 0.32, n: 4, chips: [PAL.white, PAL.mustard], sound: [['pop', 0.7, 0.6], ['cloth', 0.5, 1.6]], make: (q) => { for (let i = 0; i < 6; i++) q.add(new THREE.SphereGeometry(0.3, 2, 8, (i / 6) * Math.PI * 2, Math.PI / 3), [PAL.tomato, PAL.white, PAL.mustard, PAL.white, PAL.lift, PAL.white][i]!, 0, 0.3, 0); } });
+  for (const [x, col] of [[-5.7, PAL.tomato], [-6.9, PAL.cobalt]] as const) toy(c, 'squash', x, 0, -7.7, { ry: 2.7, up: 0.5, r: 0.55, flat: 0.12, stay: 8, n: 8, word: 'SNAP', chips: [col, PAL.white, PAL.wood], sound: [['snap', 1, 0.8], ['cloth', 0.8, 0.9]], make: (q) => { for (let i = 0; i < 5; i++) q.box(0.13, 0.03, 1.2, i % 2 ? PAL.white : col, -0.26 + i * 0.13, 0.5, 0, { rx: -0.65 }); q.bar(-0.35, 0, 0.4, -0.35, 0.95, -0.5, 0.03, PAL.wood).bar(0.35, 0, 0.4, 0.35, 0.95, -0.5, 0.03, PAL.wood).bar(-0.35, 0, -0.5, -0.35, 0.5, 0.35, 0.03, PAL.wood).bar(0.35, 0, -0.5, 0.35, 0.5, 0.35, 0.03, PAL.wood); } });
   const boat = (x: number, z: number, s: number, col: number, sp: number): void => {
     const q = new Builder().add(new THREE.CylinderGeometry(1.5, 0.9, 0.7, 6), col, 0, 0.2, 0, { sz: 0.45 }).bar(0, 0.4, 0, 0, 4, 0, 0.06, PAL.wood).add(new THREE.CylinderGeometry(0.02, 1.4, 3, 3), PAL.white, 0.25, 2.2, 0, { sz: 0.08 });
     const m = c.mesh(q, false); m.scale.setScalar(s); c.moves.push((t) => { m.position.set(x + Math.sin(t * sp) * 5, -0.1 + Math.sin(t * 0.9 + x) * 0.12, z); m.rotation.z = Math.sin(t * 0.7 + x) * 0.05; });
+    toy(c, 'squash', x, -0.1, z, { obj: m, s, up: 1.8, r: 1.7, flat: 0.03, stay: 10, n: 24, word: 'GLUG', chips: [0xbfe3f5, PAL.white, 0x5486b4], sound: [['splash', 1, 0.6], ['splat', 0.5, 0.6]] });
   };
   boat(9, -34, 1.1, PAL.tomato, 0.05); boat(-4, -48, 1.3, PAL.cobalt, 0.04);
   b.at(24, 0, -52, 0, 1.5, () => { b.ico(4, 1, 0x6d5a6d, 0, -1.4, 0, { rough: 0.5, sy: 0.6, jitter: 0.06 }); for (let i = 0; i < 5; i++) b.cyl(0.95 - i * 0.09, 1.04 - i * 0.09, 1.5, 10, i % 2 ? PAL.white : PAL.tomato, 0, 1.4 + i * 1.5, 0); b.cyl(0.8, 0.8, 0.2, 10, PAL.deep, 0, 8.3, 0).cyl(0.42, 0.42, 0.8, 8, 0xffefb0, 0, 8.8, 0).cone(0.7, 0.7, 8, PAL.tomato, 0, 9.5, 0); });
@@ -332,21 +358,26 @@ function moon(c: Ctx): void {
   b.box(32, 0.08, 0.42, 0xdfe3ea, 0, RAIL_Y - 0.04, RAIL_Z).cyl(0.09, 0.09, 32, 8, PAL.tomato, 0, 0.86, RAIL_Z, { rz: Math.PI / 2 });
   for (let i = 0; i < 15; i++) { const x = -15.4 + i * 2.2; b.bar(x - 0.35, 0, RAIL_Z, x, 1.08, RAIL_Z, 0.045, PAL.metal).bar(x + 0.35, 0, RAIL_Z, x, 1.08, RAIL_Z, 0.045, PAL.metal).cyl(0.14, 0.17, 0.06, 8, PAL.mustard, x - 0.35, 0.03, RAIL_Z).cyl(0.14, 0.17, 0.06, 8, PAL.mustard, x + 0.35, 0.03, RAIL_Z); }
   posts(b, (x, y, z) => b.cyl(0.4, 0.3, 0.14, 8, PAL.white, x, y - 0.07, z).cyl(0.2, 0.2, 0.18, 8, PAL.mustard, x, y - 0.4, z), 0.13, PAL.metal);
-  for (const s of [-1, 1]) b.cyl(0.05, 0.1, 4.8, 6, PAL.metal, s * 5.6, 2.4, LINE_Z).ico(0.12, 1, PAL.tomato, s * 5.6, 4.85, LINE_Z).box(1.1, 0.6, 0.04, PAL.lift, s * 6.2, 3.5, LINE_Z, { ry: s * 0.4 });
+  for (const s of [-1, 1]) b.cyl(0.05, 0.1, 4.8, 6, PAL.metal, s * 5.6, 2.4, LINE_Z).ico(0.12, 1, PAL.tomato, s * 5.6, 4.85, LINE_Z);
+  for (const s of [-1, 1]) toy(c, 'spin', s * 6.25, 3.5, LINE_Z, { ry: s * 0.4, up: 0, r: 0.5, chips: [PAL.lift, 0x9fb8ff, PAL.white], n: 8, sound: [['plink', 0.7, 0.6], ['whoosh', 0.7, 1.1]], make: (q) => { q.box(1.1, 0.6, 0.04, PAL.lift).box(1.12, 0.03, 0.06, PAL.white).box(0.03, 0.62, 0.06, PAL.white).cyl(0.03, 0.03, 0.75, 6, PAL.metal); } });
   sag(b, -5.6, 5.6, LINE_Y + 0.02, LINE_Z, 0.02, 0.016, PAL.metal);
   // Greenhouse dome with a tree in it, lander, buggy, gnome flag.
   b.at(-7.7, 0, -14.4, 0.3, 1, () => {
     b.cyl(2.2, 2.35, 0.4, 14, PAL.white, 0, 0.2, 0);
     for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI; for (let k = 0; k < 6; k++) { const p = (k / 6) * Math.PI, q = ((k + 1) / 6) * Math.PI, f = (t: number): [number, number, number] => [Math.cos(t) * 2.1 * Math.cos(a), 0.4 + Math.sin(t) * 2.1, Math.cos(t) * 2.1 * Math.sin(a)]; b.bar(...f(p), ...f(q), 0.04, PAL.white, 4); } }
-    b.cyl(1.9, 1.9, 0.1, 12, 0x5a3d2a, 0, 0.42, 0).cyl(0.1, 0.14, 0.9, 5, PAL.bark, 0, 0.85, 0).ico(0.75, 1, 0x5fb548, 0, 1.6, 0, { rough: 0.1, jitter: 0.1 }).ico(0.09, 0, PAL.tomato, 0.4, 1.6, 0.6).ico(0.09, 0, PAL.tomato, -0.3, 1.9, 0.58).ico(0.09, 0, PAL.tomato, 0.05, 1.3, 0.72);
+    b.cyl(1.9, 1.9, 0.1, 12, 0x5a3d2a, 0, 0.42, 0).cyl(0.1, 0.14, 0.9, 5, PAL.bark, 0, 0.85, 0).ico(0.75, 1, 0x5fb548, 0, 1.6, 0, { rough: 0.1, jitter: 0.1 });
   });
+  for (const [x, y, z] of [[0.4, 1.6, 0.66], [-0.34, 1.9, 0.62], [0.05, 1.3, 0.78]] as const) { const p = on(-7.7, -14.4, 0.3, 1, x, y, z); toy(c, 'burst', ...p, { up: 0, r: 0.15, n: 18, word: 'SPLAT', chips: [PAL.tomato, 0xff7a5e, 0xffd9a0], sound: [['splat', 0.6, 1.7]], make: (q) => { q.ico(0.12, 1, PAL.tomato, 0, 0, 0).cone(0.05, 0.06, 5, 0x3f8536, 0, 0.12, 0); } }); }
   b.at(7.6, 0, -15.2, -0.9, 1.1, () => {
     b.cyl(1.2, 1.35, 1.1, 8, PAL.mustard, 0, 1.4, 0, { jitter: 0.08 }).cyl(0.7, 1.1, 1, 8, PAL.white, 0, 2.45, 0).cyl(0.36, 0.36, 0.08, 12, PAL.metal, 0, 2.5, 0.92, { rx: 1.2 }).cyl(0.3, 0.3, 0.1, 12, DARK, 0, 2.5, 0.92, { rx: 1.2 }).cone(0.55, 0.7, 8, PAL.metalDark, 0, 0.75, 0);
     for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + 0.78; b.bar(Math.cos(a), 1.3, Math.sin(a), Math.cos(a) * 1.9, 0.05, Math.sin(a) * 1.9, 0.07, PAL.metal).cyl(0.28, 0.3, 0.08, 8, PAL.metal, Math.cos(a) * 1.9, 0.04, Math.sin(a) * 1.9); }
     b.bar(0.4, 2.9, 0, 0.8, 3.9, 0, 0.03, PAL.metal).ico(0.1, 0, PAL.tomato, 0.8, 3.95, 0);
   });
   glass(c, 7.6, -15.2, -0.9, 1.1, 0, 2.5 + 0.056 * Math.cos(1.2), 0.92 + 0.056 * Math.sin(1.2), 0.3, 0.3, 0, 1.2 - Math.PI / 2, true);
-  b.bar(4.4, 0, -13, 4.4, 2.2, -13, 0.035, PAL.white).box(0.95, 0.58, 0.03, PAL.cobalt, 4.9, 1.9, -13).cone(0.12, 0.28, 6, PAL.tomato, 4.9, 2.02, -12.96).ico(0.09, 1, PAL.white, 4.9, 1.82, -12.96);
+  b.bar(4.4, 0, -13, 4.4, 2.2, -13, 0.035, PAL.white);
+  toy(c, 'spin', 4.4, 1.9, -13, { up: 0, r: 0.62, chips: [PAL.cobalt, PAL.white], n: 6, sound: [['cloth', 0.9, 1], ['whoosh', 0.8, 1]], make: (q) => { q.box(0.95, 0.58, 0.03, PAL.cobalt, 0.5, 0, 0).cone(0.12, 0.28, 6, PAL.tomato, 0.5, 0.12, 0.04).ico(0.09, 1, PAL.white, 0.5, -0.08, 0.04); } });
+  // Loose rocks. There is not much holding them down.
+  for (const [i, [x, z, s]] of ([[-3.6, -8.3, 0.34], [3.7, -8.8, 0.3], [-5.9, -9, 0.42], [6.4, -9.1, 0.4], [-8.6, -10.8, 0.5], [9.2, -11.4, 0.55]] as const).entries()) toy(c, 'knock', x, 0, z, { up: s * 0.55, r: s * 1.05, n: 12, word: i % 3 ? undefined : 'BYE', chips: [0x8d909d, 0xb7bac5, 0xd6d9e2], sound: [['dart', 0.9, 0.6], ['poof', 0.4, 0.9]], make: (q) => { q.ico(s, 1, i % 2 ? 0x9da0ad : 0xb7bac5, 0, s * 0.55, 0, { rough: s * 0.2, jitter: 0.09, sy: 0.8 }); } });
   for (let i = 0; i < 40; i++) { const s = r() > 0.5 ? 1 : -1; rock(b, s * (2 + r() * 10), 0, -5 - r() * 14, 0.08 + r() * 0.26, r() > 0.5 ? 0x8d909d : 0xb7bac5, r); }
   for (let i = 0; i < 12; i++) b.cone(4 + r() * 5, 5 + r() * 8, 6, 0x7f8290, -60 + i * 11 + r() * 4, 1, -70 - r() * 8, { jitter: 0.07, ry: r() * 3 });
   const n = 420, p = new Float32Array(n * 3), sg = new THREE.BufferGeometry();
@@ -364,8 +395,8 @@ function moon(c: Ctx): void {
   }
   eg.setAttribute('color', new THREE.BufferAttribute(ec, 3)); eg.computeVertexNormals();
   const em = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false, emissive: 0x223355 }), earth = new THREE.Mesh(eg, em);
-  earth.position.set(-19, 24, -78); earth.rotation.z = 0.4; g.add(earth); c.own.push(eg, em);
-  c.moves.push((t) => { earth.rotation.y = t * 0.03; });
+  earth.position.set(-19, 24, -78); earth.rotation.z = 0.4; c.own.push(eg, em); // not added here: as part of the zone it would stand in its own way
+  toy(c, 'spin', -19, 24, -78, { obj: earth, idle: 0.03, up: 0, r: 9, n: 20, chips: [0x2f74c9, 0x86b356, PAL.white], word: 'OI!', sound: [['whoosh', 1, 0.5], ['bull', 0.5, 0.5]] });
 }
 
 const BUILD: Record<ZoneId, (c: Ctx) => void> = { backyard, fair, quarry, boardwalk, moon };

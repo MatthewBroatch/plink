@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import type { LocalId } from '../content/locals';
 import type { Sfx } from '../core/types';
 import { Builder, CAN_H, PAL, PLATE_R, balloonGeometry, barrelGeometry, canGeometry, canMaterial, coinGeometry, plateGeometry } from './geo';
+import { localGeometries, localGeometry } from './local';
 
-export type Star = 'can' | 'plate' | 'balloon' | 'golden' | 'coin';
+export type Star = 'can' | 'plate' | 'balloon' | 'golden' | 'coin' | LocalId;
 /** Seconds: the yard whips away, the hero appears, the title lands, the line follows, the way back starts. */
 const WHIP = 1.02, CUT = 1.24, SLAM = 2.2, LINE = 2.5, OUT = 3.8, FLASH = 0.1, SKIP = 0.8;
 const HERO: Record<Star, { a: number; b: number; ray: number; burst: string; chips: number[] }> = {
@@ -11,11 +13,15 @@ const HERO: Record<Star, { a: number; b: number; ray: number; burst: string; chi
   balloon: { a: 0x2d59bd, b: 0x4b86dc, ray: 0xffffff, burst: '#e23d28', chips: [PAL.pink, PAL.white, 0xbfeaff, PAL.mustard] },
   golden: { a: 0x12295f, b: 0x1b3f8f, ray: 0xf7b92b, burst: '#e23d28', chips: [PAL.mustard, 0xffe27a, 0xfff6cf, PAL.white] },
   coin: { a: 0x246b57, b: 0x2f8a6e, ray: 0xffe9a8, burst: '#1b3f8f', chips: [0xe0803c, 0xffcb30, PAL.white, 0xffd9a8] },
+  hotdog: { a: 0x5f3576, b: 0x7d4a98, ray: 0xffd98a, burst: '#e23d28', chips: [0xd8301c, PAL.mustard, 0xe0a24e, PAL.white] },
+  boulder: { a: 0x80501f, b: 0xa0692e, ray: 0xffe3ae, burst: '#1b3f8f', chips: [0x8790a3, 0xaab2c2, 0x666f82, 0xc9cfdb] },
+  gull: { a: 0x17607a, b: 0x2482a0, ray: 0xffffff, burst: '#e23d28', chips: [PAL.white, PAL.white, 0x9fb0c4, 0xffcb30] },
+  gnome: { a: 0x0d1330, b: 0x1d2a5e, ray: 0x9fb8ff, burst: '#e23d28', chips: [PAL.white, 0xbfe3f5, PAL.mustard, PAL.tomato] },
 };
 /** Every new enemy is announced in a higher key than the last. */
-const KEY: Record<Star, number> = { can: 1, plate: 2 ** (2 / 12), balloon: 2 ** (3 / 12), golden: 2 ** (5 / 12), coin: 2 ** (7 / 12) };
+const KEY: Record<Star, number> = { can: 1, plate: 2 ** (2 / 12), balloon: 2 ** (3 / 12), golden: 2 ** (5 / 12), coin: 2 ** (7 / 12), hotdog: 2 ** (3 / 12), boulder: 1, gull: 2 ** (5 / 12), gnome: 2 ** (7 / 12) };
 /** Seconds from the hero's cut to the moment it hits the ground, or the glass. */
-const LANDS: Partial<Record<Star, number>> = { can: 0.4, golden: 0.6 };
+const LANDS: Partial<Record<Star, number>> = { can: 0.4, golden: 0.6, boulder: 0.4 };
 const CSS = `
 .rg-show>.rg-x,.rg-show>.rg-chase,.rg-show>.rg-tag,.rg-show>.rg-note,.rg-show>.rg-floats{display:none!important}
 .rg-boss{position:absolute;inset:0;overflow:hidden;font-family:'Bowlby One','Arial Black',sans-serif;color:#fbfaf3;contain:strict}
@@ -46,13 +52,14 @@ function fan(n: number, r: number, a: number, b: number | null): THREE.BufferGeo
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 4)); return g;
 }
-/** The lawn, whole or with a crater in it. */
-function lawn(hole: boolean): THREE.BufferGeometry {
-  const b = new Builder(), rings = [0, 1.25, 1.62, 2.05, 2.7, 4, 7, 26], high = [-0.62, -0.55, -0.1, 0.42, 0.06, 0, 0, 0], n = 26, col = [0x6b4a30, 0x7a5638, 0x8d6644, 0x9b7450, 0x5f9f3b, 0x6fb344, 0x67a83f];
+const GRASS = [0x5f9f3b, 0x6fb344, 0x67a83f, 0x477f2f], SAND = [0xd3a566, 0xe2bd82, 0xdcae72, 0xc58f52];
+/** The ground, whole or with a crater in it. */
+function lawn(hole: boolean, top = GRASS): THREE.BufferGeometry {
+  const b = new Builder(), rings = [0, 1.25, 1.62, 2.05, 2.7, 4, 7, 26], high = [-0.62, -0.55, -0.1, 0.42, 0.06, 0, 0, 0], n = 26, col = [0x6b4a30, 0x7a5638, 0x8d6644, 0x9b7450, top[0]!, top[1]!, top[2]!];
   for (let i = 0; i < rings.length - 1; i++) for (let k = 0; k < n; k++) {
     const at = (r: number, y: number, j: number): number[] => { const a = (j / n) * Math.PI * 2, m = r > 1 && r < 4 ? 1 + 0.1 * Math.sin(j % n * 2.4) : 1; return [Math.cos(a) * r * m, y * (r > 1 && r < 4 ? 1 + 0.35 * Math.sin(j % n * 1.7) : 1), Math.sin(a) * r * m]; };
     const p = at(rings[i]!, high[i]!, k), q = at(rings[i + 1]!, high[i + 1]!, k), s = at(rings[i + 1]!, high[i + 1]!, k + 1), t = at(rings[i]!, high[i]!, k + 1), g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(i ? [...p, ...s, ...q, ...p, ...t, ...s] : [...p, ...s, ...q], 3)); b.add(g, hole ? col[i]! : i < 2 ? 0x477f2f : i < 5 ? 0x5f9f3b : col[i]!, 0, 0, 0, { jitter: 0.07 });
+    g.setAttribute('position', new THREE.Float32BufferAttribute(i ? [...p, ...s, ...q, ...p, ...t, ...s] : [...p, ...s, ...q], 3)); b.add(g, hole ? col[i]! : i < 2 ? top[3]! : i < 5 ? top[0]! : col[i]!, 0, 0, 0, { jitter: 0.07 });
   }
   return b.build();
 }
@@ -64,7 +71,7 @@ function lawn(hole: boolean): THREE.BufferGeometry {
 export class Show {
   t = 0;
   private scene = new THREE.Scene(); private cam: THREE.PerspectiveCamera; private own: { dispose(): void }[] = [];
-  private back: THREE.Mesh; private rays: THREE.Mesh; private hero = new THREE.Group(); private body: THREE.Mesh; private ground: THREE.Mesh | null = null; private dent: THREE.BufferGeometry | null = null; private label: THREE.Texture | null = null;
+  private back: THREE.Mesh; private rays: THREE.Mesh; private hero = new THREE.Group(); private body: THREE.Mesh; private ground: THREE.Mesh | null = null; private dent: THREE.BufferGeometry | null = null; private label: THREE.Texture | null = null; private wings: THREE.BufferGeometry[] = [];
   private box: HTMLDivElement; private el: Record<'dim' | 'tapeA' | 'tapeB' | 'band' | 'pow' | 'title' | 'line' | 'white', HTMLElement>;
   private chips: THREE.InstancedMesh; private bits: { p: THREE.Vector3; v: THREE.Vector3; life: number; s: number; w: number }[] = [];
   private w = 0; private h = 0; private shake = 0; private leaving = -1; private cue = 0; private start: { q: THREE.Euler; fov: number }; private rest = 1;
@@ -82,7 +89,8 @@ export class Show {
     this.scene.background = new THREE.Color(k.a);
     this.scene.add(this.back, this.rays, sun, rim, new THREE.HemisphereLight(0x8fb0ff, 0xffe9bd, 1.35), this.hero);
     this.body = this.build(keep); this.hero.add(this.body);
-    if (o.star === 'can' || o.star === 'golden') { this.ground = new THREE.Mesh(keep(lawn(false)), o.toy); this.ground.position.y = -1.65; this.ground.scale.y = 0.0001; this.scene.add(this.ground); if (o.star === 'can') this.dent = keep(lawn(true)); }
+    const drops = o.star === 'can' || o.star === 'boulder', soil = o.star === 'boulder' ? SAND : GRASS;
+    if (drops || o.star === 'golden') { this.ground = new THREE.Mesh(keep(lawn(false, soil)), o.toy); this.ground.position.y = -1.65; this.ground.scale.y = 0.0001; this.scene.add(this.ground); if (drops) this.dent = keep(lawn(true, soil)); }
     this.chips = keep(new THREE.InstancedMesh(keep(new THREE.TetrahedronGeometry(0.16, 0)), keep(new THREE.MeshBasicMaterial({ fog: false })), 110)); this.chips.frustumCulled = false; this.scene.add(this.chips);
     const c = new THREE.Color(); for (let i = 0; i < 110; i++) { this.bits.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0, s: 1, w: 0 }); this.chips.setMatrixAt(i, this.m4.makeScale(0, 0, 0)); this.chips.setColorAt(i, c.set(k.chips[i % k.chips.length]!)); }
     // ---------- Lettering ----------
@@ -108,6 +116,8 @@ export class Show {
       case 'balloon': return m(balloonGeometry(0.5, 0.6), keep(new THREE.MeshLambertMaterial({ vertexColors: true, color: PAL.pink, emissive: PAL.pink, emissiveIntensity: 0.2 })), 2.8);
       case 'golden': return m(barrelGeometry(), this.o.gold, 4.7);
       case 'coin': return m(coinGeometry(1), keep(new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x4a2a10 })), 10.5);
+      case 'gull': { const all = localGeometries(); all.forEach(keep); this.wings = [all[2]!, all[4]!]; return m(all[2]!, this.o.toy, 2.5); }
+      default: return m(localGeometry(this.o.star), this.o.toy, this.o.star === 'hotdog' ? 3.2 : this.o.star === 'boulder' ? 3.1 : 2.55);
     }
   }
 
@@ -147,10 +157,14 @@ export class Show {
     // Something that falls is heard when it lands. Anything else is simply there.
     if (lands) list.push([CUT + lands - 0.4, () => sfx.play('bossFall', { pitch })], [CUT + lands, () => { sfx.play('bossSmash', { pitch }); this.hit(1); }]); else list.push([CUT, () => sfx.play('bossReveal', { pitch })]);
     // Two chords up to the name, tucked in after the dust where there is any.
-    if (star === 'can' && lands) list.push([SLAM + 0.07 - 0.32, stab(0.8, 0)], [SLAM + 0.07 - 0.16, stab(1, 2)]); else if (lands) list.push([SLAM + 0.07 - 0.16, stab(1, 2)]); else list.push([SLAM + 0.07 - 0.48, stab(0.78, 0)], [SLAM + 0.07 - 0.24, stab(1, 2)]);
+    if ((star === 'can' || star === 'boulder') && lands) list.push([SLAM + 0.07 - 0.32, stab(0.8, 0)], [SLAM + 0.07 - 0.16, stab(1, 2)]); else if (lands) list.push([SLAM + 0.07 - 0.16, stab(1, 2)]); else list.push([SLAM + 0.07 - 0.48, stab(0.78, 0)], [SLAM + 0.07 - 0.24, stab(1, 2)]);
     if (!calm) {
       const plink = (v: number, p: number) => () => sfx.play('plink', { volume: v, pitch: p }), at = (s: number, f: () => void): void => { list.push([CUT + s, f]); };
       if (star === 'can') { at(0.05, () => sfx.play('whoosh', { volume: 0.9, pitch: 2.2 })); at(LANDS.can!, () => { plink(1.6, 0.3)(); this.spray(0, -1.5, 0.4, 46, 6, 4); }); at(0.55, plink(0.5, 0.32)); }
+      if (star === 'boulder') { at(0.05, () => sfx.play('whoosh', { volume: 1, pitch: 1.2 })); at(LANDS.boulder!, () => { sfx.play('poof', { volume: 1.2, pitch: 0.5 }); this.spray(0, -1.5, 0.4, 60, 7, 4); }); }
+      if (star === 'hotdog') { at(0.02, () => { sfx.play('yelp', { volume: 1.5 }); sfx.play('whoosh', { volume: 1, pitch: 1.4 }); }); at(0.4, () => { sfx.play('yelp', { volume: 1.5, pitch: 1.25 }); sfx.play('whoosh', { volume: 1, pitch: 1.8 }); }); at(0.72, () => { sfx.play('cloth', { volume: 1.4, pitch: 1.7 }); this.spray(0.6, -1.2, 0.6, 22, 4, 2); }); }
+      if (star === 'gull') { at(0.04, () => sfx.play('whoosh', { volume: 1, pitch: 0.7 })); at(0.3, () => { sfx.play('squawk', { volume: 1.8 }); this.spray(0, 0, 3, 24, 5, 1); }); at(0.86, () => sfx.play('squawk', { volume: 1.2, pitch: 1.2 })); }
+      if (star === 'gnome') { at(0.02, () => sfx.play('whoosh', { volume: 1, pitch: 0.4 })); for (let i = 0; i < 4; i++) at(0.12 + i * 0.2, () => sfx.play('firefly', { volume: 1.6, pitch: 0.6 + (i % 2) * 0.2 })); }
       if (star === 'plate') for (let i = 0; i < 10; i++) at(0.02 + 0.8 * (i / 10) ** 1.5, () => { sfx.play('trackTick', { volume: 2.4, pitch: 1.3 - i * 0.05 }); if (i % 3 === 0) sfx.play('whoosh', { volume: 0.4, pitch: 1.6 - i * 0.08 }); });
       if (star === 'plate') at(0.84, () => { sfx.play('bull', { volume: 1.2, pitch: 0.5 }); });
       if (star === 'balloon') for (const [i, s] of [0.02, 0.26, 0.5].entries()) at(s, () => { sfx.play('blower', { volume: 2.2, pitch: 1 + i * 0.35 }); sfx.play('whoosh', { volume: 0.8, pitch: 0.6 + i * 0.25 }); });
@@ -211,11 +225,24 @@ export class Show {
   private act(s: number, D: number): void {
     const { star, calm } = this.o, b = this.body, r = this.rest, after = Math.max(0, s - (SLAM - CUT)), sway = Math.sin(after * 1.8) * 0.12;
     b.scale.setScalar(r);
-    if (star === 'can') {
+    if (star === 'can' || star === 'boulder') {
       // Drops out of the sky and stays exactly where it lands.
       const f = calm ? 1 : unit(s / 0.4), hit = calm ? 1 : unit((s - 0.4) / 0.12), sq = calm ? 0 : s > 0.4 ? Math.exp(-(s - 0.4) * 9) * Math.cos((s - 0.4) * 26) * 0.28 : -0.1;
       b.position.set(0, mix(11, 0, f * f) - 0.28 * hit, 0); b.scale.set(r * (1 + sq * 0.6), r * (1 - sq), r * (1 + sq * 0.6));
-      b.rotation.set(0, -Math.PI / 2 - 0.35 + (calm ? 0.25 : (1 - f) * -4 + after * 0.32), calm ? 0.05 : 0.07 * hit); if (hit > 0) { this.ground!.geometry = this.dent!; this.ground!.scale.y = calm ? 1 : Math.max(0.01, slam(hit)); }
+      if (star === 'boulder') { b.position.y -= 0.15; b.rotation.set(calm ? 0 : (1 - f) * 5, 0.3 + after * 0.15, 0); } else b.rotation.set(0, -Math.PI / 2 - 0.35 + (calm ? 0.25 : (1 - f) * -4 + after * 0.32), calm ? 0.05 : 0.07 * hit);
+      if (hit > 0) { this.ground!.geometry = this.dent!; this.ground!.scale.y = calm ? 1 : Math.max(0.01, slam(hit)); }
+    } else if (star === 'hotdog') {
+      // Straight past your nose, out of the picture, and back in to skid to a stop. It has not stopped shaking since.
+      const tw = Math.tan((20 * Math.PI) / 180) * D * this.cam.aspect, u = calm ? 1 : unit(s / 0.34), v = calm ? 1 : unit((s - 0.4) / 0.46), k = 1 - (1 - v) ** 3, back = s >= 0.4 || calm, lean = calm ? 0 : Math.sin(unit((v - 0.35) / 0.65) * Math.PI) * 0.5;
+      const near = 0.55, wide = (tw + 2.4) * (back ? 1 : near); b.position.set(back ? mix(-wide, 0, k) : mix(wide, -wide, u), back ? 0 : -0.3, back ? 0 : D * (1 - near));
+      const fear = calm ? 0 : Math.sin(after * 60) * 0.018; b.rotation.set(0, back ? -0.45 + sway : Math.PI + 0.2, lean + fear); b.position.x += fear * 1.5;
+    } else if (star === 'gull') {
+      // Out of the sun, into your face, and off again to hover there with your money.
+      const u = calm ? 1 : unit(s / 0.42), v = calm ? 1 : ease(unit((s - 0.42) / 0.42)), z = v > 0 ? mix(D - 3.6, 0, v) : mix(-50, D - 3.6, u ** 1.7), y = v > 0 ? mix(-0.2, 0.15, v) + Math.sin(v * Math.PI) * 0.8 : mix(9, -0.2, u);
+      this.body.geometry = this.wings[calm ? 0 : Math.floor(s / (v < 1 ? 0.06 : 0.12)) % 2]!; b.position.set(v > 0 ? 0 : (1 - u) * 6, y + (calm ? 0 : Math.sin(after * 6) * 0.1), z); b.rotation.set(0, v > 0 ? mix(-1.35, -0.65, v) + sway : -1.35, calm ? 0 : (1 - v) * -0.3);
+    } else if (star === 'gnome') {
+      // In no hurry whatever. He floats up feet first, and comes the right way round just as his name lands on him.
+      const u = calm ? 1 : unit(s / 0.96), k = ease(u); b.position.set((1 - k) * -1.6, mix(-0.62 * D, -0.05, k) + (calm ? 0 : Math.sin(after * 1.6) * 0.14), 0); b.rotation.set((1 - k) * 0.5, 0.1 + (1 - k) * 2.4 + sway, calm ? 0 : (1 - k) * Math.PI * 1.15 + Math.sin(after * 2.4) * 0.09);
     } else if (star === 'plate') {
       // Spins in on its edge like a tossed coin, slows, and turns to face you. Smugly.
       const u = calm ? 1 : unit(s / 0.86), k = ease(u); b.position.set(0, (1 - k) * 0.6, mix(-46, 0, k));

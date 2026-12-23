@@ -1,15 +1,19 @@
 import type * as THREE from 'three';
+import type { LocalId } from '../content/locals';
 import type { DrillDef, DrillResult, GoldenReward, RangeApi, YardPlan } from '../core/types';
 import { BOOTH_Z, SHELF_Y, WING, gridX } from './booth';
+import type { Fx } from './fx';
 import { COIN_R, PLATE_DROP } from './geo';
 import type { FloatStyle, Hud } from './hud';
+import { Local } from './local';
+import type { Bits } from './props';
 import { BALLOON, CAPS, DUCK, FULL, QUICK, SIX, Wander, balloonRate, balloonSpeed, capPoints, clamp, plateQuality, quickDelays, quickPoints, speedQuality, type Region } from './scoring';
 import type { Hit, Target, Targets } from './targets';
 import { LINE_Y, LINE_Z, POSTS, RAIL_Y, RAIL_Z, type Perch } from './world';
 
 /** What a mode may ask of the range. */
 export interface Stage {
-  readonly api: RangeApi; readonly targets: Targets; readonly hud: Hud;
+  readonly api: RangeApi; readonly targets: Targets; readonly hud: Hud; readonly fx: Fx; readonly bits: Bits;
   /** Half-width where open-yard targets may stand, at 10 m. */
   spread(): number;
   region(): Region;
@@ -31,10 +35,12 @@ export interface Stage {
   /** A coin's chase is over. `caught` when the last shot was a hit. */
   chased(at: THREE.Vector3, tier: 1 | 2 | 3, chain: number, caught: boolean): void;
   tailwind(seconds: number): void;
+  /** Ketchup and mustard over everything in sight. */
+  sauce(at: THREE.Vector3): void;
   /** A target that has just been added to the yard for good: a puff of confetti. */
   welcome(t: Target): void;
   /** What the yard held last time anyone looked. Outlives drills, so a target opened during one still gets its entrance. */
-  readonly known: { cans: number; plates: number; balloon: boolean; coin: boolean };
+  readonly known: { cans: number; plates: number; balloon: boolean; coin: boolean; local: LocalId | null };
   whiff(text?: string): void;
   /** Drill over: back to free play, then tell the core. */
   finished(r: DrillResult): void;
@@ -250,16 +256,16 @@ class Mint {
 
 // ---------- Free play ----------
 export class FreePlay implements Mode {
-  readonly open = true; readonly visitor: Visitor; readonly mint: Mint;
+  readonly open = true; readonly visitor: Visitor; readonly mint: Mint; readonly local: Local;
   shot(): void { this.mint.shot(); }
   slip(ms: number): void { this.lastKill += ms; }
   private later = new Later(); private lastKill = 0; private due = { can: 0, plate: 0 }; private first = true;
-  constructor(private s: Stage) { this.visitor = new Visitor(s); this.mint = new Mint(s); }
+  constructor(private s: Stage) { this.visitor = new Visitor(s); this.mint = new Mint(s); this.local = new Local(s); }
   update(dt: number): void {
     const s = this.s, plan = s.api.yard();
     this.later.step(dt); this.fill('can', plan.cans, s.known.cans); this.fill('plate', plan.plates, s.known.plates);
     s.known.cans = plan.cans; s.known.plates = plan.plates; this.first = false;
-    this.visitor.update(dt, plan.balloonEvery); this.mint.update(dt, plan);
+    this.visitor.update(dt, plan.balloonEvery); this.mint.update(dt, plan); this.local.update(dt, plan.local, plan.localEvery);
   }
   /** Keeps `want` of them up. Extras are left to be shot; new ones make an entrance. */
   private fill(kind: 'can' | 'plate', want: number, had: number): void {
@@ -278,7 +284,8 @@ export class FreePlay implements Mode {
   hit(h: Hit, now: number): void {
     const s = this.s, t = h.target, sec = Math.max(0, now - Math.max(t.born, this.lastKill)) / 1000;
     this.lastKill = now;
-    if (t.kind === 'coin') {
+    if (t.kind === 'local') this.local.hit(h, s.api.hit({ kind: 'speed', quality: speedQuality(sec), reactionMs: sec * 1000, target: 'can' }));
+    else if (t.kind === 'coin') {
       const r = s.api.hit({ kind: 'precision', quality: plateQuality(Math.hypot(h.ox, h.oy)), reactionMs: Math.max(0, now - t.born), target: 'coin', coin: t.tier });
       this.mint.hit(h, r.text);
     } else if (t.kind === 'plate') {
@@ -304,7 +311,7 @@ export class FreePlay implements Mode {
     s.hud.hold(b.fill);
   }
   release(): void { this.s.hud.hold(0); }
-  end(): void { this.later.clear(); this.mint.drop(); this.s.hud.hold(0); this.s.targets.clear((t) => t.kind === 'golden'); }
+  end(): void { this.later.clear(); this.mint.drop(); this.local.drop(); this.s.hud.hold(0); this.s.targets.clear((t) => t.kind === 'golden'); }
 }
 
 // ---------- Drills ----------

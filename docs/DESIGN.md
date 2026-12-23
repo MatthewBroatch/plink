@@ -42,7 +42,7 @@ once the bullseyes have arrived. Aim for one new thing about every two minutes.
 ## Yard targets
 The entrance has its own score (`src/audio/boss.ts`), cued by the picture and a key higher for each new enemy.
 One long klaxon opens it. The big hit waits for the picture: the can and the golden barrel fall through near silence and smash
-as they land (`LANDS` in `src/range/show.ts`); the others are hit the moment they appear. `src/audio/lab/index.html` plays all five.
+as they land (`LANDS` in `src/range/show.ts`); the others are hit the moment they appear. `src/audio/lab/index.html` plays them all.
 They arrive by lifetime tin (`src/content/targets.ts`), each with a NEW ENEMY entrance, and only while the player is
 aiming (`arrivals` in `src/main.ts`). Levels are bought: pay per hit rises quickly and levels off, every level lifts all
 tin a little (so shooting never outgrows the helpers), and levels 2, 4, 7 and 11 bring more of them.
@@ -56,7 +56,12 @@ A road trip keeps the targets and resets their levels.
 **Streak** (upgrade): hits in a row pay more, up to a cap. Fast, clean hits build it quicker. One miss ends it.
 **The scenery answers back.** Sunflowers go poof, windows shatter, the rubber duck deflates, the washing gets holes and
 picket boards spin to a new colour, and the chimney drops bricks. In free play these shots are neither hits nor misses: no pay, and no broken streak.
-Everything but the paint mends itself.
+Everything but the paint mends itself. On the road it is the same: tents deflate, beach huts collapse, bulbs shatter, a crate of TNT sets
+off everything near it, and the Earth can be spun. Most of it is one prop, `toy` in `src/range/props.ts`: knock, burst, squash or spin.
+**Every stop has an enemy of its own** (`src/content/locals.ts`, `src/range/local.ts`), with its entrance on the first visit and back about once a
+minute after that. Fair: a hot dog that bolts, faster with every hit, and goes off in ketchup and mustard. Quarry: a boulder that splits in two, twice.
+Boardwalk: a seagull with your coin. Moon: a gnome who keeps whatever push a shot gives him. Each leaves if ignored; nothing is lost.
+**Scenery stays out of the tins' colours:** red, white, blue and yellow in the lane belong to targets.
 **The gun** starts as a twig and changes its look at the levels in `src/content/gun.ts`: the first level swaps the twig,
 then each look stays for at least two levels.
 

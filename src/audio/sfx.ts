@@ -109,6 +109,10 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
       for (let i = 0; i < 9; i++) tone(o, 520 - i * 38, 400 - i * 32, 0.1, 0.11 - i * 0.006, 'sawtooth', 0.1 + i * 0.105);
     },
     squeal: (o) => squeal(o, 1.8),
+    /** A gull with an opinion: three rasps, each lower. */
+    squawk: (o) => { for (const [i, f] of [1150, 1000, 820].entries()) { tone(o, f * 0.8, f * 1.15, 0.05, 0.16, 'sawtooth', i * 0.15); tone(o, f * 1.15, f * 0.7, 0.1, 0.16, 'sawtooth', i * 0.15 + 0.045); hiss(o, f * 2.2, 3, 0.1, 0.16, 'bandpass', i * 0.15 + 0.02); } },
+    /** A sausage in distress. */
+    yelp: (o) => { tone(o, 420, 1250, 0.09, 0.2, 'triangle'); tone(o, 1250, 560, 0.17, 0.2, 'triangle', 0.085); tone(o, 840, 1120, 0.16, 0.05, 'square', 0.085); },
     splat: (o) => {
       tone(o, 170, 48, 0.28, 0.5); hiss(o, 1100, 0.7, 0.3, 0.55, 'lowpass', 0, 240);
       for (let i = 0; i < 7; i++) { const f = 240 + Math.random() * 260; tone(o, f, f * 2.1, 0.07, 0.13 - i * 0.012, 'sine', 0.16 + i * 0.09 + Math.random() * 0.04); }

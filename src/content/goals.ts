@@ -1,3 +1,4 @@
+import { LOCALS } from './locals';
 import type { Game } from '../core/game';
 import { HELPERS } from './helpers';
 import { fmt } from '../core/format';
@@ -56,6 +57,9 @@ export const ACHIEVEMENTS: Achievement[] = [
     .map(([k, t]) => n(`gold${k}`, t, `Shoot ${k} golden ${k === 1 ? 'barrel' : 'barrels'}`, (g) => g.s.stats.golden >= k)),
   ...([[10, 'Bucket List'], [100, 'Under Pressure'], [500, 'High Water Mark']] as const)
     .map(([k, t]) => n(`pops${k}`, t, `Burst ${k} balloons`, (g) => g.s.stats.pops >= k)),
+  ...LOCALS.map((l) => n(`beat-${l.id}`, l.award, `Beat ${l.title.replace('The', 'the')}`, (g) => g.s.seen.includes(`beat-${l.id}`))),
+  ...([[25, 'Local Hero'], [250, 'Banned from Every Stop']] as const)
+    .map(([k, t]) => n(`locals${k}`, t, `Beat ${k} enemies on the road`, (g) => g.s.stats.locals >= k)),
   ...([[25, 'Finders Keepers'], [500, 'Coin Collector'], [3000, 'Mint Condition']] as const)
     .map(([k, t]) => n(`coins${k}`, t, `Hit coins ${k.toLocaleString('en')} times`, (g) => g.s.stats.coins >= k)),
   ...([[1e4, 'Pocket Change'], [1e6, 'Tin Millionaire'], [1e9, 'Tin Billionaire'], [1e12, 'Tin Tycoon'], [1e15, 'Tin Pan Galaxy'], [1e18, 'Heat Death by Can']] as const)

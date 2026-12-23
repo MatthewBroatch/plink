@@ -45,6 +45,10 @@ function act(g: Game, rng: () => number): string {
       expect(r.tin).toBeGreaterThanOrEqual(0);
     }],
     ['balloon', () => { g.balloon(); }],
+    ['local enemy', () => {
+      const l = g.nextLocal(), was = s.tin; if (l) { g.meetLocal(l.id); expect(g.nextLocal()).toBe(null); expect(g.yard().local).toBe(l.id); }
+      g.beaten(); if (s.zone === 'backyard') expect(s.tin).toBe(was); else expect(s.tin).toBeGreaterThanOrEqual(was);
+    }],
     ['arrive', () => { const next = g.nextTarget(); if (next) { expect(g.openTarget(next)).toBe(true); expect(g.target(next)).toBe(1); } }],
     ['wrong arrival', () => {
       const id = pick(TARGETS).id; if (id === g.nextTarget()) return;

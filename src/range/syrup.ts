@@ -6,7 +6,7 @@ import { RAIL_Y, RAIL_Z } from './world';
 
 const BLOBS = 64, SPLATS = 44, DRIPS = 88, STAVES = 14, HOOPS = 4, STAY = 12, FADE = 1.6, GLASS = 3;
 const AMBER = 0xc4620a, rnd = (a: number, b: number): number => a + Math.random() * (b - a);
-const G = 10;
+const G = 10, WHITE = new THREE.Color(1, 1, 1);
 /** Position 3, velocity 3, time to land, age, size, splat it makes or -1. */
 const B = 10;
 interface Splat { p: THREE.Vector3; n: THREE.Vector3; r: number; turn: number; t: number; ooze: number; gone: number; wall: boolean }
@@ -38,6 +38,7 @@ export class Syrup {
     const stave = new THREE.CylinderGeometry(0.29, 0.29, 0.66, 2, 1, true, -0.23, 0.46), wood = new Builder().add(stave.clone(), 0xffd34a, 0, 0, -0.29).add(stave.clone().scale(-1, 1, 1), 0xd99a20, 0, 0, -0.27).build(); stave.dispose();
     this.blob = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), thick, BLOBS); this.tail = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 7, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2), thick, BLOBS);
     this.splat = new THREE.InstancedMesh(drop(5), this.wet, SPLATS); this.drip = new THREE.InstancedMesh(drop(0), this.wet, DRIPS); this.stave = new THREE.InstancedMesh(wood, gold, STAVES); this.hoop = new THREE.InstancedMesh(new Builder().add(new THREE.TorusGeometry(0.28, 0.022, 5, 18), 0xa8650c).build(), gold, HOOPS);
+    for (const m of [this.blob, this.tail, this.splat, this.drip]) for (let i = 0; i < m.count; i++) m.setColorAt(i, WHITE); // there from the start, so the shader never has to change mid-game
     for (const m of this.all()) { m.frustumCulled = false; m.visible = false; this.group.add(m); for (let i = 0; i < m.count; i++) m.setMatrixAt(i, this.zero); } this.splat.renderOrder = 1; this.drip.renderOrder = 1;
     this.pane = document.createElement('div'); this.pane.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;visibility:hidden'; this.pane.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < 4; i++) {
@@ -47,14 +48,21 @@ export class Syrup {
     }
     root.insertBefore(this.pane, before);
   }
+  /** The same mess in ketchup and mustard, turn about: tints over the amber. */
+  private season(sauce: boolean): void {
+    const plain = WHITE, red = new THREE.Color(1.05, 0.12, 0.4), yellow = new THREE.Color(1.25, 1.65, 0.6), at = (i: number): THREE.Color => !sauce ? plain : i % 3 ? red : yellow;
+    for (const [m, per] of [[this.splat, 1], [this.drip, 2], [this.blob, 1], [this.tail, 1]] as const) { for (let i = 0; i < m.count; i++) m.setColorAt(i, at(Math.floor(i / per))); m.instanceColor!.needsUpdate = true; }
+    this.wet.emissive.set(sauce ? 0x3a0800 : 0x5c2600); (this.blob.material as THREE.MeshPhongMaterial).emissive.set(sauce ? 0x4a1000 : 0x8a4200); this.pane.style.filter = sauce ? 'hue-rotate(-28deg) saturate(1.5)' : '';
+  }
   private all(): THREE.InstancedMesh[] { return [this.blob, this.tail, this.splat, this.drip, this.stave, this.hoop]; }
   get busy(): boolean { return this.age >= 0; }
   get flying(): boolean { return this.woodT >= 0; }
 
   /** `half` and `top` are the slopes at the side and top of the view; `yaw` is where the player looks. */
-  burst(from: THREE.Vector3, calm: boolean, rich: boolean, half: number, top: number, w: number, h: number): void {
-    this.clear(); this.age = 0; this.calm = calm; this.from.copy(from); this.half = half; this.top = top; this.made = 0; this.todo = calm ? 7 : rich ? 74 : 28; this.most = calm ? 5 : rich ? SPLATS : 18; this.wet.opacity = 0.86;
+  burst(from: THREE.Vector3, calm: boolean, rich: boolean, half: number, top: number, w: number, h: number, sauce = false): void {
+    this.clear(); this.season(sauce); this.age = 0; this.calm = calm; this.from.copy(from); this.half = half; this.top = top; this.made = 0; this.todo = calm ? 7 : rich ? 74 : 28; this.most = calm ? 5 : rich ? SPLATS : 18; this.wet.opacity = 0.86;
     for (const m of this.all()) m.visible = true;
+    if (sauce) this.stave.visible = this.hoop.visible = false;
     if (calm) { this.stave.visible = this.hoop.visible = this.blob.visible = this.tail.visible = false; return; }
     this.woodT = 0;
     for (let i = 0, j = 0; i < STAVES + HOOPS; i++, j += 9) { const a = (i / STAVES) * Math.PI * 2, k = this.w, ring = i >= STAVES; k[j] = from.x + Math.cos(a) * 0.25; k[j + 1] = from.y + Math.sin(a) * 0.25; k[j + 2] = from.z + (ring ? (i - STAVES - 1.5) * 0.2 : 0); k[j + 3] = ring ? rnd(-3.5, 3.5) : Math.cos(a) * rnd(2.4, 5.5); k[j + 4] = (ring ? 3 : Math.sin(a) * 3.4 + 2.6) + rnd(0, 1.6); k[j + 5] = rnd(-3.4, 0.2); k[j + 6] = a; k[j + 7] = rnd(6, 15) * (i % 2 ? 1 : -1); k[j + 8] = rnd(0, 6); }

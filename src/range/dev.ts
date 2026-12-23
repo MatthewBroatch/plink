@@ -9,15 +9,16 @@ import { Range } from './range';
 import type { Star } from './show';
 import { GUN_LOOKS } from '../content/gun';
 import { TARGETS } from '../content/targets';
+import { LOCAL, LOCALS } from '../content/locals';
 
 const settings: Settings = { master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 }, reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false };
 const IDS = ['kid', 'gnome', 'sprinkler', 'tennis', 'scarecrow', 'grandma', 'crow', 'vane', 'tractor', 'satellite'];
 const helpers: Record<string, number> = {};
 let zone: ZoneId = 'backyard', flow = 0.4, tacc = 0, teach = true, look = 0;
 /** What the core would allow. `NEW` is a fresh yard, `FULL` the most it can hold. */
-const NEW: YardPlan = { cans: 4, plates: 0, balloonEvery: 0, coinTier: 0, coinEvery: 6.5, coinSeconds: 5, coinShot: 0.35 }, OLD: YardPlan = { ...NEW, plates: 2, balloonEvery: 25 }, FULL: YardPlan = { ...NEW, cans: 8, plates: 6, balloonEvery: 8.75, coinTier: 3, coinEvery: 3.25 };
+const NEW: YardPlan = { cans: 4, plates: 0, balloonEvery: 0, coinTier: 0, coinEvery: 6.5, coinSeconds: 5, coinShot: 0.35, local: null, localEvery: 1e9 }, OLD: YardPlan = { ...NEW, plates: 2, balloonEvery: 25 }, FULL: YardPlan = { ...NEW, cans: 8, plates: 6, balloonEvery: 8.75, coinTier: 3, coinEvery: 3.25 };
 const plan: YardPlan = { ...OLD }, kinds: Record<string, number> = {};
-const count = { hit: 0, miss: 0, track: 0, golden: 0, balloon: 0, coin: [0, 0, 0, 0], abort: 0, lock: '' };
+const count = { hit: 0, miss: 0, track: 0, golden: 0, balloon: 0, beaten: 0, coin: [0, 0, 0, 0], abort: 0, lock: '' };
 const results: DrillResult[] = [];
 const host = document.getElementById('host')!, bar = document.getElementById('bar')!, log = document.createElement('div'); log.id = 'log';
 let ac: AudioContext | null = null;
@@ -29,7 +30,7 @@ const api: RangeApi = {
   hit: (r) => { const n = r.target ?? 'none'; kinds[n] = (kinds[n] ?? 0) + 1; if (r.coin) { count.coin[r.coin]!++; const w = pay([0, 6, 12, 25][r.coin]!); count.hit++; return w; } count.hit++; flow = Math.min(1, flow + 0.02); return pay(1 + r.quality); }, miss: () => { count.miss++; },
   track: (dt, on) => { if (!on) return null; count.track += dt; tacc += dt; if (tacc < 0.2) return null; tacc -= 0.2; return pay(0.4); },
   golden: () => { count.golden++; return { title: 'Tin Rush', text: '5x tin for 30 seconds' }; },
-  balloon: () => { count.balloon++; teach = false; flow = 1; return { title: '+128K', text: 'Tailwind: 2x tin for 12 seconds' }; }, yard: () => plan, gunLook: () => look, teachBalloon: () => teach,
+  balloon: () => { count.balloon++; teach = false; flow = 1; return { title: '+128K', text: 'Tailwind: 2x tin for 12 seconds' }; }, beaten: () => { count.beaten++; return { title: '+42.0K', text: LOCAL[zone]!.beaten }; }, yard: () => plan, gunLook: () => look, teachBalloon: () => teach,
   drillFinished: (r) => { results.push(r); say(JSON.stringify(r)); }, drillAborted: () => { count.abort++; say('aborted'); }, pointerLockChanged: (l) => { count.lock += l ? '1' : '0'; },
 };
 const say = (s: string): void => { log.textContent = s; };
@@ -42,15 +43,15 @@ const free = (): any => (range as any).mode;
 const arrive = (): void => { const v = free().visitor; if (v && !v.t) v.arrive(); };
 const coin = (t: 1 | 2 | 3): any => free().mint?.start(t) ?? null;
 let dones = 0;
-const show = (id: Star): void => { const t = TARGETS.find((x) => x.id === id)!; range.introduce(id, t.title, t.line, () => { dones++; }); };
+const show = (id: Star): void => { const t = [...TARGETS, ...LOCALS].find((x) => x.id === id)!; range.introduce(id, t.title, t.line, () => { dones++; }); };
 const set = (p: Partial<Settings>): void => { Object.assign(settings, p); range.applySettings(); };
 group('Drill', DRILLS.map((d) => [d.name, () => range.startDrill(d)]));
 group('Zone', (['backyard', 'fair', 'quarry', 'boardwalk', 'moon'] as const).map((z) => [z, () => setZone(z)]));
 group('Coins', ([0, 1, 2, 3] as const).map((n) => [String(n), () => { plan.coinTier = n; }]));
 group('Yard', [['new', () => { Object.assign(plan, NEW); }], ['bullseyes', () => { plan.plates = 2; }], ['balloons', () => { plan.balloonEvery = 25; }], ['full', () => { Object.assign(plan, FULL); }]]);
 group('Gun', GUN_LOOKS.map((g, i) => [g.name, () => { look = i; }]));
-group('Now', [['balloon', () => arrive()], ['copper', () => coin(1)], ['silver', () => coin(2)], ['gold', () => coin(3)], ['teach', () => { teach = !teach; }], ['grab', () => range.captureMouse(true)], ['let go', () => range.captureMouse(false)]]);
-group('Entrance', TARGETS.map((t) => [t.name, () => show(t.id as Star)]));
+group('Now', [['balloon', () => arrive()], ['copper', () => coin(1)], ['silver', () => coin(2)], ['gold', () => coin(3)], ['teach', () => { teach = !teach; }], ['enemy', () => { plan.local = LOCAL[zone]?.id ?? null; if (plan.local) { range.step(0); free().local.arrive(plan.local); } }], ['grab', () => range.captureMouse(true)], ['let go', () => range.captureMouse(false)]]);
+group('Entrance', [...TARGETS, ...LOCALS].map((t) => [t.name, () => show(t.id as Star)]));
 group('Helpers', [0, 1, 3, 12, 50].map((n) => [String(n), () => setHelpers(n)]));
 group('Set', [['cursor', () => set({ aimMode: 'cursor' })], ['fps', () => set({ aimMode: 'fps' })], ['high', () => set({ quality: 'high' })], ['low', () => set({ quality: 'low' })], ['calm', () => set({ reducedMotion: !settings.reducedMotion })], ['golden', () => range.spawnGolden(8)], ['pause', () => range.setPaused(true)], ['resume', () => range.setPaused(false)]]);
 bar.append(log);

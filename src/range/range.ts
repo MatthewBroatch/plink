@@ -8,7 +8,7 @@ import { Gun } from './gun';
 import { Hud, type FloatStyle } from './hud';
 import { Drill, FreePlay, type Mode, type Stage } from './modes';
 import { Escape } from './escape';
-import { PICKETS, Props } from './props';
+import { PICKETS, Props, type Bits } from './props';
 import { Syrup } from './syrup';
 import type { Region } from './scoring';
 import { Show } from './show';
@@ -22,13 +22,13 @@ const YAW = 48 * DEG, PITCH_UP = 34 * DEG, PITCH_DOWN = -24 * DEG;
 const SCALE = [0, 2, 4, 7, 9];
 const climb = (n: number): number => { const k = n <= 10 ? n : 8 + (n % 3); return 2 ** ((12 * Math.floor(k / 5) + SCALE[k % 5]!) / 12); };
 
-const MOVING: ReadonlySet<string> = new Set(['duck', 'balloon', 'golden', 'coin']);
+const MOVING: ReadonlySet<string> = new Set(['duck', 'balloon', 'golden', 'coin', 'local']);
 export class Range implements RangeHandle, Stage {
   readonly hud: Hud; readonly targets: Targets;
   private renderer: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
   private sun = new THREE.DirectionalLight(0xffffff, 3); private hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.5); private fill = new THREE.DirectionalLight(0xffffff, 0.35);
   private wind = { value: 0 }; private toy = toyMaterial(this.wind); private labels = canMaterials(); private gold = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x8a5600 });
-  private fx: Fx; private gun: Gun; readonly known: Stage['known']; private yard: Yard; private zone!: Zone; private booth: THREE.Mesh | null = null; private boothUp = 0;
+  readonly fx: Fx; private gun: Gun; readonly known: Stage['known']; private yard: Yard; private zone!: Zone; private booth: THREE.Mesh | null = null; private boothUp = 0;
   private show: { s: Show; done: () => void; t0: number } | null = null;
   private mode!: Mode; private drill: Drill | null = null;
   private canvas = document.createElement('canvas'); private ro: ResizeObserver;
@@ -53,7 +53,7 @@ export class Range implements RangeHandle, Stage {
     this.canvas.tabIndex = -1; this.canvas.setAttribute('aria-label', 'Shooting range');
     this.hud = new Hud(host, this.canvas, () => this.abortDrill());
     this.fx = new Fx(this.labels, this.gold, this.toy, high); this.targets = new Targets(this.labels, this.gold, this.toy); this.yard = new Yard(this.toy, this.labels[3]!, this.fx, () => this.quietPlink());
-    this.gun = new Gun(this.toy, api.gunLook()); const y = api.yard(); this.known = { cans: y.cans, plates: y.plates, balloon: y.balloonEvery > 0, coin: y.coinTier > 0 };
+    this.gun = new Gun(this.toy, api.gunLook()); const y = api.yard(); this.known = { cans: y.cans, plates: y.plates, balloon: y.balloonEvery > 0, coin: y.coinTier > 0, local: y.local };
     this.syrup = new Syrup(this.hud.root, this.hud.root.querySelector('.rg-floats')!, this.gold);
     this.fill.position.set(0, 3, 10);
     this.sun.target.position.set(0, 0, -11);
@@ -99,7 +99,7 @@ export class Range implements RangeHandle, Stage {
     this.sun.color.set(k.sun); this.sun.intensity = k.sunInt; this.sun.position.set(...k.sunPos).add(this.sun.target.position);
     this.hemi.color.set(k.hemiSky); this.hemi.groundColor.set(k.hemiGround); this.hemi.intensity = k.hemiInt; this.fill.intensity = id === 'boardwalk' ? 0.9 : 0.7;
     this.fx.gravity = k.gravity;
-    if (this.mode instanceof FreePlay) this.mode.mint.moved();
+    if (this.mode instanceof FreePlay) { this.mode.mint.moved(); this.mode.local.drop(); }
   }
   refreshHelpers(): void { this.yard.setCounts(this.api.helpers()); this.crew = null; }
   applySettings(): void {
@@ -474,6 +474,8 @@ export class Range implements RangeHandle, Stage {
     this.api.sfx.play('miss', { volume: 0.5 });
     if (text) this.hud.float(this.aimAt(-9), text, 'bad', 0.7);
   }
+  get bits(): Bits { return this.props!.bits; }
+  sauce(at: THREE.Vector3): void { this.syrup.burst(at, this.calm(), this.api.settings().quality === 'high', this.fps ? this.th * 0.9 : this.th, this.rise, this.w, this.h, true); }
   private gotGolden(h: Hit): void {
     const r = this.api.golden(), p = h.target.mesh.position.clone();
     this.golden = null;

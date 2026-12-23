@@ -76,7 +76,7 @@ function boot(handed: unknown) {
   const api: RangeApi = {
     settings: () => game.s.settings, sfx, zone: () => game.s.zone, helpers: () => game.s.helpers, flow: () => game.s.flow,
     hit: (r) => game.hit(r), miss: () => game.miss(), track: (dt, on) => game.track(dt, on),
-    golden: () => game.golden(), balloon: () => game.balloon(), yard: () => game.yard(), gunLook: () => game.gunLook(), teachBalloon: () => game.s.stats.pops < 3,
+    golden: () => game.golden(), balloon: () => game.balloon(), beaten: () => game.beaten(), yard: () => game.yard(), gunLook: () => game.gunLook(), teachBalloon: () => game.s.stats.pops < 3,
     drillFinished(r) { const d = drill!; drill = null; app.focus(false); app.drillResult(d, r, game.finishDrill(r)); save(); },
     drillAborted() { drill = null; app.focus(false); },
     pointerLockChanged(l) { if (l) aiming = true; else if (!lending) aiming = false; lending = false; app.locked(l); },
@@ -109,16 +109,16 @@ function boot(handed: unknown) {
   app.range.addEventListener('pointerdown', () => { shotAt = performance.now(); }, true);
   app.range.addEventListener('pointermove', () => { movedAt = performance.now(); }, true);
   function arrivals(dt: number) {
-    const id = game.nextTarget(), now = performance.now();
+    const star = game.nextTarget(), local = star ? null : game.nextLocal(), id = star ?? local?.id, now = performance.now();
     if (!id || entrance) return;
     const here = !document.hidden && !drill && !quest && !app.dialogOpen() && !app.shopOpen()
       && (!!document.pointerLockElement || now - shotAt < 4000 || (game.s.settings.aimMode === 'cursor' && now - movedAt < 1500));
     settled = here ? settled + dt : 0;
-    if (settled < (id === 'can' ? 2.5 : 0.8)) return;
+    if (settled < (id === 'can' || local ? 2.5 : 0.8)) return;
     settled = 0; entrance = true; app.focus(true);
-    const done = () => { if (!entrance) return; entrance = false; clearTimeout(late); game.openTarget(id); app.focus(false); app.tick(); save(); };
+    const done = () => { if (!entrance) return; entrance = false; clearTimeout(late); if (star) game.openTarget(star); else if (local) game.meetLocal(local.id); app.focus(false); app.tick(); save(); };
     const late = setTimeout(done, 12_000); // never leave the player stuck behind the show
-    range.introduce(id, TARGET[id].title, TARGET[id].line, done);
+    const who = local ?? TARGET[star!]; range.introduce(id, who.title, who.line, done);
   }
 
   // ---------- Time ----------

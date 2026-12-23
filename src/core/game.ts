@@ -5,6 +5,7 @@ import { COLLECTIBLES } from '../content/collectibles';
 import { DRILLS } from '../content/drills';
 import { DRILL_UNLOCK, PERKS, QUEST_DEFS, SHED, TUNE, ZONES } from '../content/meta';
 import { ACHIEVEMENTS, TODOS } from '../content/goals';
+import { LOCAL, type LocalDef, type LocalId } from '../content/locals';
 import { TARGET, TARGETS, TARGET_CURVE, TARGET_STEPS, type TargetId } from '../content/targets';
 import { GUN_COST, GUN_GROWTH, GUN_LOOKS, gunLook, gunValue } from '../content/gun';
 import { fmt } from './format';
@@ -128,6 +129,7 @@ export class Game {
       balloonEvery: open('balloon') ? TUNE.balloonEvery * [1, 0.8, 0.6, 0.45, 0.35][this.stepsOf('balloon')]! : 0,
       coinTier: open('coin') ? Math.min(3, 1 + coin) as 1 | 2 | 3 : 0, coinEvery: TUNE.coinEvery * (coin >= 4 ? 0.5 : 1),
       coinSeconds: TUNE.coinSeconds + (coin >= 3 ? 1 : 0), coinShot: TUNE.coinShot,
+      local: this.localMet() ? LOCAL[this.s.zone]!.id : null, localEvery: TUNE.localEvery,
     };
   }
   gunLook() { return gunLook(this.s.rig); }
@@ -301,6 +303,18 @@ export class Game {
     this.earn(tin); this.train('tracking', 3);
     this.boost('tailwind', 'Tailwind', TUNE.tailwind, TUNE.tailwindSec);
     return { title: `+${fmt(tin)}`, text: `Tailwind: ${TUNE.tailwind}x tin for ${TUNE.tailwindSec} seconds` };
+  }
+  /** Has this stop's own enemy made its entrance? */
+  localMet() { const l = LOCAL[this.s.zone]; return !!l && this.s.seen.includes(`local-${l.id}`); }
+  /** The one still to be introduced here, once there are cans to come back to. */
+  nextLocal(): LocalDef | null { const l = LOCAL[this.s.zone]; return l && this.target('can') && !this.localMet() ? l : null; }
+  meetLocal(id: LocalId) { if (!this.s.seen.includes(`local-${id}`)) this.s.seen.push(`local-${id}`); }
+  beaten(): GoldenReward {
+    const s = this.s, l = LOCAL[s.zone]; if (!l) return { title: '', text: '' };
+    const tin = Math.max(this.shotValue() * TUNE.localHits, this.baseTps() * TUNE.localSec);
+    s.stats.locals++; if (!s.seen.includes(`beat-${l.id}`)) s.seen.push(`beat-${l.id}`);
+    this.earn(tin);
+    return { title: `+${fmt(tin)}`, text: l.beaten };
   }
   golden(): GoldenReward {
     const s = this.s, up = this.targetMult('golden'), g = (1 + 0.3 * this.perk('gilded')) * Math.min(TUNE.goldenLong, 1 + 0.16 * Math.max(0, this.target('golden') - 1)), r = this.rng();

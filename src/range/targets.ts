@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { Skill } from '../core/types';
 import { CAN_H, CAN_R, CAP_R, DUCK_POLY, PAL, COIN_R, PLATE_R, balloonGeometry, barrelGeometry, canGeometry, capGeometry, coinGeometry, coinHalo, duckGeometry, glintGeometry, plateGeometry } from './geo';
+import { LOCAL_SHAPES, localGeometries } from './local';
 import { rayShape, type Ray, type Shape } from './hit';
 
-export type Kind = 'can' | 'plate' | 'balloon' | 'cap' | 'duck' | 'golden' | 'coin';
+export type Kind = 'can' | 'plate' | 'balloon' | 'cap' | 'duck' | 'golden' | 'coin' | 'local';
 export const BALLOON_RX = 0.5, BALLOON_RY = 0.6;
 export interface Target {
   kind: Kind; skill: Skill; mesh: THREE.Mesh; shape: Shape;
@@ -24,9 +25,9 @@ export interface Hit { target: Target; point: THREE.Vector3; dist: number; /** O
 
 const SHAPES: Record<Kind, Shape> = {
   can: { type: 'cylinder', r: CAN_R, h: CAN_H }, plate: { type: 'disc', r: PLATE_R }, cap: { type: 'disc', r: CAP_R }, duck: { type: 'poly', pts: DUCK_POLY },
-  balloon: { type: 'ellipsoid', rx: BALLOON_RX, ry: BALLOON_RY }, golden: { type: 'ellipsoid', rx: 0.46, ry: 0.46 }, coin: { type: 'disc', r: COIN_R[1] },
+  balloon: { type: 'ellipsoid', rx: BALLOON_RX, ry: BALLOON_RY }, golden: { type: 'ellipsoid', rx: 0.46, ry: 0.46 }, coin: { type: 'disc', r: COIN_R[1] }, local: LOCAL_SHAPES[0]!,
 };
-const SKILL: Record<Kind, Skill> = { can: 'speed', plate: 'precision', cap: 'precision', balloon: 'tracking', duck: 'tracking', golden: 'speed', coin: 'precision' };
+const SKILL: Record<Kind, Skill> = { can: 'speed', plate: 'precision', cap: 'precision', balloon: 'tracking', duck: 'tracking', golden: 'speed', coin: 'precision', local: 'speed' };
 const BALLOON_COLS = [PAL.tomato, PAL.mustard, PAL.lift, PAL.pink, PAL.mint];
 const DUCK_COLS = [PAL.mustard, 0xff9a3d, PAL.white];
 
@@ -34,7 +35,7 @@ const DUCK_COLS = [PAL.mustard, 0xff9a3d, PAL.white];
 export class Targets {
   readonly group = new THREE.Group();
   readonly live: Target[] = [];
-  private free: Record<Kind, Target[]> = { can: [], plate: [], balloon: [], cap: [], duck: [], golden: [], coin: [] };
+  private free: Record<Kind, Target[]> = { can: [], plate: [], balloon: [], cap: [], duck: [], golden: [], coin: [], local: [] };
   private coinShapes: Shape[] = COIN_R.map((r) => ({ type: 'disc', r })); private coinGeos = ([1, 2, 3] as const).map(coinGeometry); private glintGeo = glintGeometry(); private glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }); private lensMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false });
   private coinMat: THREE.MeshLambertMaterial;
   calm = false;
@@ -44,7 +45,7 @@ export class Targets {
   private inv = new THREE.Matrix4(); private o = new THREE.Vector3(); private d = new THREE.Vector3(); private ray: Ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
 
   constructor(private labels: THREE.Material[], private gold: THREE.Material, private toy: THREE.Material) {
-    this.geos = { can: [canGeometry()], plate: [plateGeometry(true), plateGeometry(false)], balloon: [balloonGeometry(BALLOON_RX, BALLOON_RY)], cap: [capGeometry()], duck: DUCK_COLS.map(duckGeometry), golden: [barrelGeometry()], coin: ([1, 2, 3] as const).map(coinHalo) };
+    this.geos = { can: [canGeometry()], plate: [plateGeometry(true), plateGeometry(false)], balloon: [balloonGeometry(BALLOON_RX, BALLOON_RY)], cap: [capGeometry()], duck: DUCK_COLS.map(duckGeometry), golden: [barrelGeometry()], coin: ([1, 2, 3] as const).map(coinHalo), local: localGeometries() };
     this.coinMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x4a4030 });
     this.balloonMats = BALLOON_COLS.map((c) => new THREE.MeshLambertMaterial({ vertexColors: true, color: c, emissive: c, emissiveIntensity: 0.16 }));
     this.haloMat = new THREE.MeshBasicMaterial({ color: 0xfff0a8, transparent: true, opacity: 0.5, depthWrite: false, fog: false });
@@ -72,11 +73,14 @@ export class Targets {
     else if (kind === 'duck') { t.label = v % DUCK_COLS.length; m.geometry = this.geos.duck[t.label]!; }
     else if (kind === 'plate') m.geometry = this.geos.plate[o.variant ?? 0]!;
     else if (kind === 'golden') t.label = -1;
+    else if (kind === 'local') { t.label = v; m.geometry = this.geos.local[v]!; t.shape = LOCAL_SHAPES[v]!; }
     if (o.faceCam) m.lookAt(o.faceCam);
     m.scale.setScalar(t.pop > 0 ? t.scale * 0.55 : t.scale);
     this.live.push(t);
     return t;
   }
+  /** One of the shapes in localGeometries, for the ones that flap. */
+  form(i: number): THREE.BufferGeometry { return this.geos.local[i]!; }
   color(t: Target): number { return t.kind === 'balloon' ? BALLOON_COLS[t.label]! : t.kind === 'duck' ? DUCK_COLS[t.label]! : PAL.mustard; }
 
   release(t: Target): void {

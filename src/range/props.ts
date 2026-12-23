@@ -14,8 +14,25 @@ type Spec =
   | { kind: 'fence'; x: number; y: number; z: number; step: number }
   /** Stands on a house roof: ridge 6.05 up, slopes 2.7 deep and 2.5 high, before `s` scales it. */
   | { kind: 'chimney'; x: number; y: number; z: number; ry: number; s: number }
+  | ToySpec
+  /** A string of bulbs drawn by the zone, one instance each. They go out one at a time. */
+  | { kind: 'bulbs'; x: number; y: number; z: number; mesh: THREE.InstancedMesh; r: number }
   /** One sheet of glass. w x h, or a round one of radius w. Faces +z before ry (then rx) turns it. */
   | { kind: 'pane'; x: number; y: number; z: number; ry: number; rx: number; w: number; h: number; round: boolean };
+/**
+ * Anything simple that should do something when shot.
+ * knock: flies off, tumbles, can be hit again in the air. burst: nothing left but bits. squash: folds up flat, then springs back. spin: whirls round.
+ */
+export interface ToySpec {
+  kind: 'toy'; act: 'knock' | 'burst' | 'squash' | 'spin'; x: number; y: number; z: number; ry?: number; s?: number;
+  /** Builds it around its foot: or around its middle when it spins or already exists as `obj`. */
+  make?(b: Builder): void; obj?: THREE.Object3D;
+  /** A ball that counts as hitting it: how far its middle is above the foot, and its radius. In metres, before `s`. */
+  up: number; r: number;
+  chips: readonly number[]; n?: number; word?: string; sound: readonly (readonly [SfxName, number, number])[];
+  /** spin: which way, how fast it turns by itself, and who else wants to know the angle. squash: how flat, and for how long. burst: metres within which everything else jumps too. */
+  axis?: 'x' | 'y' | 'z'; idle?: number; turned?(a: number): void; flat?: number; stay?: number; boom?: number;
+}
 export type Cut = 'shirt' | 'towel' | 'trousers' | 'shorts';
 export interface PropDeps { toy: THREE.Material; wind: { value: number }; calm(): boolean; rich(): boolean; /** Colour of every picket. Kept outside, so a trip to another zone does not wash it off. */ paint: Uint8Array; play(name: SfxName, volume: number, pitch: number, x: number): void; say(at: THREE.Vector3, text: string, dy: number): void }
 
@@ -95,7 +112,7 @@ abstract class Prop {
   /** Distance to it along the shot, or -1. `pad` is an angle. */
   abstract ray(o: THREE.Vector3, d: THREE.Vector3, pad: number): number;
   abstract struck(p: THREE.Vector3): void;
-  abstract update(dt: number, time: number): void;
+  abstract update(dt: number, time: number, gravity: number): void;
   abstract dispose(): void;
   /** Half the visible width at 10 m, in metres. */
   layout(_half: number): void { /* most things stay put */ }
@@ -410,18 +427,116 @@ class Chimney extends Prop {
   dispose(): void { this.m.geometry.dispose(); this.m.dispose(); this.core.geometry.dispose(); }
 }
 
+const BACK = 16;
+class Toy extends Prop {
+  readonly kind = 'toy'; readonly boom: number; private body: THREE.Object3D; private own: THREE.BufferGeometry | null = null; private v = new THREE.Vector3(); private w = new THREE.Vector3(); private home = new THREE.Vector3(); private size: number; private angle = 0; private speed: number; private gone = false; private down = 0;
+  constructor(k: PropDeps, bits: Bits, private s: ToySpec) {
+    super(k, bits); this.size = s.s ?? 1; this.boom = s.boom ?? 0; this.speed = s.idle ?? 0;
+    // Things that tumble turn about their middle; things that fold stand on their foot.
+    const mid = s.act === 'knock' || s.act === 'burst' ? s.up : 0;
+    if (s.obj) { this.body = s.obj; if (!s.obj.parent) this.root.add(s.obj); } else {
+      const b = new Builder(rng32(Math.round(Math.abs(s.x * 7 + s.z * 3)) + 1)); s.make!(b); this.own = b.build().translate(0, -mid, 0); const m = new THREE.Mesh(this.own, k.toy); m.castShadow = m.receiveShadow = true; this.body = m;
+      m.position.set(s.x, s.y + mid * this.size, s.z); m.rotation.y = s.ry ?? 0; m.scale.setScalar(this.size); this.root.add(m);
+    }
+    this.home.copy(this.body.position); this.at.set(s.x, s.y + s.up * this.size, s.z);
+  }
+  private middle(): THREE.Vector3 {
+    const { s, at, body } = this, p = body.position;
+    if (s.act === 'knock' && this.t >= 0) at.copy(p); else if (s.act === 'squash') { if (s.obj) at.set(p.x, p.y, p.z); at.y = p.y + s.up * this.size * (1 - this.down * (1 - (s.flat ?? 0.2)) * 0.9); }
+    return at;
+  }
+  ray(o: THREE.Vector3, d: THREE.Vector3, pad: number): number {
+    if (this.gone && this.t > GRACE) return -1;
+    const p = this.middle(); return this.ball(o, d, p.x, p.y, p.z, this.s.r * this.size + pad * p.distanceTo(o) + 0.02);
+  }
+  private bang(): void {
+    const { s, k, bits, at } = this, z = Math.sqrt(this.s.r * this.size), n = this.some(s.n ?? 14);
+    for (const [name, vol, pitch] of s.sound) k.play(name, vol, pitch * rnd(0.94, 1.07), at.x);
+    if (s.word) k.say(at, s.word, -14);
+    for (let i = n; i > 0; i--) { const a = rnd(0, 6.283), v = rnd(1.5, 5) * Math.max(0.7, z); bits.fling(at.x + Math.cos(a) * 0.4 * this.s.r, at.y + Math.sin(a) * 0.4 * this.s.r, at.z, Math.cos(a) * v, Math.sin(a) * v + 1.6, rnd(-1, 1.4), s.chips[i % s.chips.length]!, Math.min(0.32, z * rnd(0.09, 0.17)), rnd(0.9, 1.7), 0.8, 8.5); }
+  }
+  /** Set off by something else going bang. */
+  shaken(from: THREE.Vector3): void { if (this.gone || this.t >= 0 && this.s.act !== 'spin') return; this.struck(from); }
+  struck(p: THREE.Vector3): void {
+    const { s, k, bits, at } = this, calm = k.calm(), fresh = this.t < 0;
+    if (this.gone) return;
+    if (s.act === 'spin') { const kick = (p.x < at.x ? 1 : -1) * (calm ? 1.5 : 9); this.speed = THREE.MathUtils.clamp(this.speed + kick, -34, 34); if (fresh || this.t > 1.5) this.bang(); else k.play('whoosh', 0.5, 1.3, at.x); this.t = 0; return; }
+    if (s.act === 'squash') { if (this.t > 0.12 && !fresh) { k.play('cloth', 0.3, 0.9, at.x); return; } this.t = 0; this.bang(); for (let i = this.some(6); i > 0; i--) bits.cloud(at.x + rnd(-1, 1) * s.r * this.size * 0.7, this.body.position.y + 0.2, at.z + 0.3, rnd(-2, 2), rnd(0.3, 1.5), 0xf4ead2, rnd(0.2, 0.34) * Math.max(0.7, Math.sqrt(s.r * this.size)), rnd(0.5, 0.9)); return; }
+    if (s.act === 'burst') {
+      this.t = 0; this.gone = true; this.body.visible = false; this.bang();
+      const big = this.boom ? 2.4 : 1; for (let i = this.some(this.boom ? 14 : 5); i > 0; i--) { const a = i * 2.4; bits.cloud(at.x, at.y, at.z, Math.cos(a) * 3 * big, Math.sin(a) * 2.4 * big + 0.8, this.boom ? [0xffd34a, 0xff8a2a, 0x4a444c][i % 3]! : 0xfff4dd, rnd(0.2, 0.36) * big * Math.max(0.8, Math.sqrt(s.r)), rnd(0.45, 0.8)); }
+      return;
+    }
+    this.t = 0; if (fresh) this.bang(); else { k.play('plink', 0.4, 0.8 + Math.random() * 0.3, at.x); k.play('pop', 0.3, 1.2, at.x); }
+    const side = at.x - p.x; this.v.set(side * 9 + rnd(-1, 1), rnd(4.6, 6.2), calm ? -0.4 : rnd(-2.6, -0.8)); this.w.set(rnd(-9, 9), rnd(-4, 4), rnd(5, 11) * (side < 0 ? 1 : -1)); if (calm) { this.v.multiplyScalar(0.5); this.w.multiplyScalar(0.1); }
+  }
+  update(dt: number, _time: number, gravity: number): void {
+    const { s, body, k } = this;
+    if (s.act === 'spin') { const rest = s.idle ?? 0; this.speed += (rest - this.speed) * (1 - Math.exp(-dt * 0.55)); if (Math.abs(this.speed - rest) < 0.02) this.speed = rest; if (this.t >= 0 && (this.t += dt) > 6) this.t = -1; if (this.speed && !(k.calm() && this.t < 0)) { this.angle += this.speed * dt; body.rotation[s.axis ?? 'y'] = (s.axis ?? 'y') === 'y' ? (s.ry ?? 0) + this.angle : this.angle; s.turned?.(this.angle); } return; }
+    if (this.t < 0) return;
+    this.t += dt; const t = this.t;
+    if (s.act === 'squash') {
+      const stay = s.stay ?? 12, calm = k.calm(); let d = t < stay ? (calm ? 1 : Math.min(1.08, spring(t / 0.7))) : 1 - (calm ? 1 : spring((t - stay) / 1.1));
+      if (t >= stay && t - dt < stay) k.play(stay > 3 ? 'blower' : 'pop', stay > 3 ? 1.2 : 0.2, 1.2, this.at.x);
+      if (t >= stay + 1.1) { d = 0; this.t = -1; } this.down = d; const f = mix(1, s.flat ?? 0.2, d), wide = 1 + 0.16 * d; body.scale.set(this.size * wide, this.size * Math.max(0.03, f), this.size * wide); return;
+    }
+    if (s.act === 'knock' && t < BACK) {
+      const p = body.position, low = 0.04 + Math.min(0.3, s.r * this.size * 0.6);
+      this.v.y -= 9.8 * gravity * dt; p.addScaledVector(this.v, dt); body.rotation.x += this.w.x * dt; body.rotation.y += this.w.y * dt; body.rotation.z += this.w.z * dt;
+      if (p.y < low) { p.y = low; if (this.v.y < -1.2) k.play('miss', Math.min(0.5, -this.v.y * 0.06), 0.8, p.x); this.v.y *= -0.42; this.v.x *= 0.62; this.v.z *= 0.62; this.w.multiplyScalar(0.5); if (Math.abs(this.v.y) < 0.5) this.v.set(0, 0, 0), this.w.set(0, 0, 0); }
+      return;
+    }
+    // Back where it was, good as new, with a small pop.
+    const u = (t - (s.act === 'burst' ? GONE : BACK)) / 0.7; if (u < 0) return;
+    if (this.gone || !this.v.equals(ZERO) || !body.position.equals(this.home)) { this.gone = false; body.visible = true; body.position.copy(this.home); body.rotation.set(0, s.ry ?? 0, 0); this.at.set(s.x, s.y + s.up * this.size, s.z); this.v.set(0, 0, 0); this.w.set(0, 0, 0); k.play('pop', 0.12, 1.6, this.at.x); }
+    body.scale.setScalar(this.size * (k.calm() ? 1 : Math.max(0.05, spring(u)))); if (u >= 1) { body.scale.setScalar(this.size); this.t = -1; }
+  }
+  dispose(): void { this.own?.dispose(); }
+}
+const ZERO = new THREE.Vector3();
+
+class Bulbs extends Prop {
+  readonly kind = 'bulbs'; private n: number; private p: Float32Array; private out: Float32Array; private lit: THREE.Matrix4[] = []; private hit = 0; private m = new THREE.Matrix4(); private q = new THREE.Vector3();
+  constructor(k: PropDeps, bits: Bits, private s: Extract<PropSpec, { kind: 'bulbs' }>) {
+    super(k, bits); this.n = s.mesh.count; this.p = new Float32Array(this.n * 4); this.out = new Float32Array(this.n);
+    for (let i = 0; i < this.n; i++) { const m = new THREE.Matrix4(); s.mesh.getMatrixAt(i, m); this.lit.push(m); this.q.setFromMatrixPosition(m); this.p.set([this.q.x, this.q.y, this.q.z, s.r * m.getMaxScaleOnAxis()], i * 4); }
+    this.at.set(this.p[0]!, this.p[1]!, this.p[2]!);
+  }
+  ray(o: THREE.Vector3, d: THREE.Vector3, pad: number): number {
+    let best = -1, near = 1e9; const p = this.p;
+    for (let i = 0, j = 0; i < this.n; i++, j += 4) {
+      if (this.out[i]! > GRACE) continue; const x = p[j]! - o.x, y = p[j + 1]! - o.y, z = p[j + 2]! - o.z, t = x * d.x + y * d.y + z * d.z, off = Math.sqrt(Math.max(0, x * x + y * y + z * z - t * t)) - p[j + 3]!;
+      if (t > 0 && off < 0.07 + pad * t && off < near) { near = off; best = t; this.hit = i; }
+    }
+    return best;
+  }
+  struck(): void {
+    const i = this.hit, j = i * 4, p = this.p, { k, bits } = this; if (this.out[i]) return;
+    this.out[i] = 0.001; this.t = 0; this.at.set(p[j]!, p[j + 1]!, p[j + 2]!); this.s.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0)); this.s.mesh.instanceMatrix.needsUpdate = true;
+    k.play('glass', p[j + 3]! > 0.12 ? 0.9 : 0.45, p[j + 3]! > 0.12 ? 0.9 : 1.35 + Math.random() * 0.4, this.at.x); k.play('pop', 0.35, 1.7, this.at.x);
+    for (let n = this.some(9); n > 0; n--) { const a = rnd(0, 6.283), v = rnd(1, 3.4); bits.fling(this.at.x, this.at.y, this.at.z, Math.cos(a) * v, Math.sin(a) * v + 1, rnd(-0.5, 1.4), n % 2 ? 0xffe9a8 : 0xffffff, rnd(0.04, 0.09), rnd(0.6, 1.2), 0.5, 9.8); }
+    bits.cloud(this.at.x, this.at.y, this.at.z, 0, 0.6, 0xfff3c4, 0.26, 0.35);
+  }
+  update(dt: number): void {
+    if (this.t < 0) return; let any = false;
+    for (let i = 0; i < this.n; i++) { if (!this.out[i]) continue; any = true; if ((this.out[i]! += dt) < GLAZE) continue; this.out[i] = 0; this.s.mesh.setMatrixAt(i, this.lit[i]!); this.s.mesh.instanceMatrix.needsUpdate = true; this.k.play('plink', 0.05, 2.4, this.p[i * 4]!); }
+    if (!any) this.t = -1;
+  }
+  dispose(): void { /* the zone owns the mesh */ }
+}
+
 /** Every reacting prop in a zone. */
 export class Props {
   readonly group = new THREE.Group(); readonly bits = new Bits(); readonly fx = new THREE.Group(); readonly all: Prop[]; private low = new THREE.Group();
   private found: Prop | null = null; private point = new THREE.Vector3();
   constructor(specs: readonly PropSpec[], near: THREE.Object3D | null, k: PropDeps) {
-    this.all = specs.map((s, i) => s.kind === 'pane' ? new Pane(k, this.bits, s, i) : s.kind === 'cloth' ? new Cloth(k, this.bits, s, i) : s.kind === 'duck' ? new Duck(k, this.bits, s) : s.kind === 'fence' ? new Fence(k, this.bits, s) : s.kind === 'chimney' ? new Chimney(k, this.bits, s) : new Sunflower(k, this.bits, s, i));
+    this.all = specs.map((s, i) => s.kind === 'pane' ? new Pane(k, this.bits, s, i) : s.kind === 'cloth' ? new Cloth(k, this.bits, s, i) : s.kind === 'duck' ? new Duck(k, this.bits, s) : s.kind === 'fence' ? new Fence(k, this.bits, s) : s.kind === 'chimney' ? new Chimney(k, this.bits, s) : s.kind === 'toy' ? new Toy(k, this.bits, s) : s.kind === 'bulbs' ? new Bulbs(k, this.bits, s) : new Sunflower(k, this.bits, s, i));
     specs.forEach((s, i) => { const p = this.all[i]!; p.near = !!s.near; (p.near ? this.low : this.group).add(p.root); }); if (near) this.low.add(near);
     this.group.add(this.low); this.fx.add(this.bits.group);
   }
   /** Half the visible width at 10 m, in metres. */
   layout(half: number): void { this.narrow = half < 4.2; for (const p of this.all) p.layout(half); }
-  private narrow = false;
+  private narrow = false; private fuse: { t: number; q: Toy; from: THREE.Vector3 }[] = [];
   /** A drill booth stands where the narrow screen's props are. */
   clear(booth: boolean): void { this.low.visible = this.narrow && !booth; }
   /** Where the shot meets the nearest prop, or null. Remembers which, for `strike`. */
@@ -430,9 +545,9 @@ export class Props {
     for (const p of this.all) { if (p.near && !this.low.visible) continue; const t = p.ray(o, d, pad); if (t > 0 && t < best) { best = t; this.found = p; } }
     return this.found ? this.point.copy(d).multiplyScalar(best).add(o) : null;
   }
-  strike(o: THREE.Vector3, d: THREE.Vector3, pad: number): void { const p = this.found; if (!p || p.ray(o, d, pad) <= 0) return; p.struck(this.point); this.moved?.(p.kind === 'fence' ? this.point : p.at, p.kind === 'fence' ? 0.12 : 0.6); }
+  strike(o: THREE.Vector3, d: THREE.Vector3, pad: number): void { const p = this.found; if (!p || p.ray(o, d, pad) <= 0) return; p.struck(this.point); if (p instanceof Toy && p.boom) for (const q of this.all) { const far = q.at.distanceTo(p.at); if (q instanceof Toy && q !== p && far < p.boom) this.fuse.push({ t: 0.05 + far * 0.045, q, from: p.at.clone() }); } this.moved?.(p.kind === 'fence' ? this.point : p.at, p.kind === 'fence' ? 0.12 : 0.6); }
   /** Told where something has just been knocked about. */
   moved: ((p: THREE.Vector3, r: number) => void) | null = null;
-  update(dt: number, time: number, gravity: number): void { for (const p of this.all) p.update(dt, time); this.bits.update(dt, gravity); }
+  update(dt: number, time: number, gravity: number): void { for (const f of this.fuse) if ((f.t -= dt) <= 0) f.q.shaken(f.from); if (this.fuse.length) this.fuse = this.fuse.filter((f) => f.t > 0); for (const p of this.all) p.update(dt, time, gravity); this.bits.update(dt, gravity); }
   dispose(): void { this.group.removeFromParent(); this.fx.removeFromParent(); for (const p of this.all) p.dispose(); this.bits.dispose(); }
 }

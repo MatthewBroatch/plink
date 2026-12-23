@@ -16,6 +16,8 @@ tickets on side quests → take a road trip for blue ribbons, perks and a better
 - **Coins,** about every 45 s: a 7 s chase, each shot taking 0.35 s off it; a hit pays 2.9 / 8 / 20 hits by tier.
 - **Golden barrel,** every 7 to 13 minutes, across the yard in 5.5 s: Tin Rush (2.5× for 10 s), Hot Hands (4× for
   8 s), a ticket, or 15 seconds of helper income.
+- **A stop's own enemy,** about every 55 s once met: each hit pays like a can, beating it pays 12 hits or 8 s of helper
+  income, whichever is more. None in the backyard, so the first run is untouched.
 - **Drill:** 12 + 22 × rank seconds of helper income, less when stale. **Quest:** up to 240 seconds of it, by score.
 - **Ribbons:** 3 × (tin this trip / 17 B)^0.22, offered from 5. They multiply tin by (1 + 0.05 × ribbons ever)^0.55.
 - **Precision softening** (`precisionSoft`) is switched off.

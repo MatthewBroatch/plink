@@ -1,3 +1,4 @@
+import { LOCAL } from '../src/content/locals';
 import { describe, expect, it } from 'vitest';
 import { Game } from '../src/core/game';
 import { deserialize, newState, serialize } from '../src/core/state';
@@ -117,5 +118,28 @@ describe('a new player sees almost nothing', () => {
     const step = () => { const now = reveal(g); for (const k of Object.keys(now) as (keyof typeof now)[]) if (before[k]) expect(now[k], k).toBe(true); before = now; };
     for (let i = 0; i < 400; i++) { for (let k = 0; k < 5; k++) g.hit({ kind: 'speed', quality: 0.7, target: 'can' }); g.s.perks.quick = 1; g.buySuggested(); const n = g.nextTarget(); if (n) g.openTarget(n); g.tick(1); step(); }
     g.s.runTin = g.s.lifeTin = 1e15; step(); g.prestige(); step();
+  });
+});
+
+describe('the enemies of the road trip stops', () => {
+  it('has one for every stop but the backyard, and each is introduced once', () => {
+    expect(LOCAL.backyard).toBeUndefined();
+    for (const zone of ['fair', 'quarry', 'boardwalk', 'moon'] as const) {
+      const g = make(); g.s.zone = zone; g.s.targets = { can: 1 }; expect(g.yard().local).toBe(null);
+      const l = g.nextLocal()!; expect(l.zone).toBe(zone); g.meetLocal(l.id); g.meetLocal(l.id);
+      expect(g.nextLocal()).toBe(null); expect(g.yard().local).toBe(l.id); expect(g.s.seen.filter((x) => x === `local-${l.id}`)).toHaveLength(1);
+      expect(deserialize(serialize(g.s), 0).seen).toContain(`local-${l.id}`);
+    }
+  });
+  it('waits for the cans, and pays and counts when beaten', () => {
+    const g = make(); g.s.zone = 'fair'; g.s.targets = {}; expect(g.nextLocal()).toBe(null);
+    g.s.targets = { can: 1, plate: 1 }; g.s.helpers.kid = 50; const was = g.s.tin, r = g.beaten();
+    expect(g.s.tin - was).toBeGreaterThanOrEqual(g.baseTps() * TUNE.localSec * 0.999); expect(r.text).toBe(LOCAL.fair!.beaten); expect(g.s.stats.locals).toBe(1); expect(g.s.seen).toContain('beat-hotdog');
+  });
+  it('is not there in the backyard, and pays nothing', () => {
+    const g = make(); g.s.targets = { can: 1 }; expect(g.nextLocal()).toBe(null); g.beaten(); expect(g.s.tin).toBe(0); expect(g.s.stats.locals).toBe(0);
+  });
+  it('gives an old save a count of its own', () => {
+    const old = JSON.parse(serialize(make().s)); delete old.stats.locals; expect(deserialize(JSON.stringify(old), 0).stats.locals).toBe(0);
   });
 });

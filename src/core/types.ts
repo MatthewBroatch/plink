@@ -3,6 +3,8 @@
  * Owned by the Head of Engineering. Ask before changing it: everyone builds against this file.
  */
 
+import type { LocalId } from '../content/locals';
+
 // ---------- Vocabulary ----------
 export type Skill = 'speed' | 'precision' | 'tracking';
 export type ZoneId = 'backyard' | 'fair' | 'quarry' | 'boardwalk' | 'moon';
@@ -17,7 +19,7 @@ export type SfxName =
   | 'shot' | 'plink' | 'bull' | 'miss' | 'trackTick' | 'pop' | 'golden' | 'countdown' | 'go'
   | 'drillEnd' | 'rankUp' | 'buy' | 'deny' | 'click' | 'unlock' | 'ribbon'
   | 'splash' | 'reel' | 'catch' | 'snap' | 'blower' | 'rustle' | 'firefly' | 'dart' | 'whoosh'
-  | 'glass' | 'poof' | 'deflate' | 'cloth' | 'squeal' | 'splat'
+  | 'squawk' | 'yelp' | 'glass' | 'poof' | 'deflate' | 'cloth' | 'squeal' | 'splat'
   | 'bossIn' | 'bossHit' | 'bossHorn' | 'bossWhip' | 'bossReveal' | 'bossFall' | 'bossSmash' | 'bossRise' | 'bossStab' | 'bossTitle' | 'bossOut';
 export interface Sfx {
   /** pitch: 1 = normal. Raise it with combo for the "climbing plinks" feel. */
@@ -89,6 +91,8 @@ export interface YardPlan {
   coinEvery: number;
   /** A coin's whole life in seconds, across all its jumps, and what every shot fired takes off it. */
   coinSeconds: number; coinShot: number;
+  /** The enemy that belongs to this stop, once it has made its entrance, and the average seconds between its visits. */
+  local: LocalId | null; localEvery: number;
 }
 
 /** What the core gives the range. The range never imports the game. */
@@ -107,6 +111,8 @@ export interface RangeApi {
   golden(): GoldenReward;
   /** A free-play balloon burst. Pays out and starts the Tailwind boost; draw title and text like a golden can, smaller. */
   balloon(): GoldenReward;
+  /** The enemy of this stop has taken its last hit. Pays out; draw title and text like a burst balloon. */
+  beaten(): GoldenReward;
   /** What free play should hold right now. Read it often: the player opens and levels targets mid-play. */
   yard(): Readonly<YardPlan>;
   /** Index into GUN_LOOKS (src/content/gun.ts). Goes up with the popgun's level, and back to 0 after a road trip. */
@@ -128,7 +134,7 @@ export interface RangeHandle {
   refreshHelpers(): void;
   applySettings(): void;
   /** The boss-fight entrance of a new target, over the whole stage. Calls `done` once, when play can go on. */
-  introduce(target: 'can' | 'plate' | 'balloon' | 'golden' | 'coin', title: string, line: string, done: () => void): void;
+  introduce(target: 'can' | 'plate' | 'balloon' | 'golden' | 'coin' | LocalId, title: string, line: string, done: () => void): void;
   /** FPS mode: capture or release the mouse. capture must be called from a click or key press. No effect in cursor mode. */
   captureMouse(on: boolean): void;
   /** true while a side quest or full-screen panel covers it: stop rendering and input. */
@@ -197,7 +203,7 @@ export interface GameState {
   achievements: string[];
   /** Guide entries the player has opened. */
   seen: string[];
-  stats: { shots: number; hits: number; bulls: number; trackSec: number; golden: number; pops: number; coins: number; playSec: number; bestTps: number; startedAt: number };
+  stats: { shots: number; hits: number; bulls: number; trackSec: number; golden: number; pops: number; coins: number; /** Enemies of the road trip stops beaten. */ locals: number; playSec: number; bestTps: number; startedAt: number };
   settings: Settings;
   savedAt: number;
 }

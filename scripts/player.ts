@@ -79,9 +79,9 @@ const SCORES: Record<DrillId, number[]> = {
 };
 
 /** Where tin comes from. `flow` is what Flow adds to the helpers. The yard targets carry what their buffs add. */
-export type Source = 'helpers' | 'flow' | 'cans' | 'plates' | 'balloons' | 'golden' | 'coins' | 'drills' | 'quests' | 'todos';
-export const SOURCES: Source[] = ['helpers', 'flow', 'cans', 'plates', 'balloons', 'golden', 'coins', 'drills', 'quests', 'todos'];
-export const YARD_SOURCES: Source[] = ['cans', 'plates', 'balloons', 'golden', 'coins'];
+export type Source = 'helpers' | 'flow' | 'cans' | 'plates' | 'balloons' | 'golden' | 'coins' | 'locals' | 'drills' | 'quests' | 'todos';
+export const SOURCES: Source[] = ['helpers', 'flow', 'cans', 'plates', 'balloons', 'golden', 'coins', 'locals', 'drills', 'quests', 'todos'];
+export const YARD_SOURCES: Source[] = ['cans', 'plates', 'balloons', 'golden', 'coins', 'locals'];
 /** What tin is spent on in the shop and the yard. */
 export type Spend = 'helpers' | 'popgun' | 'upgrades' | TargetId;
 export const SPEND: Spend[] = ['helpers', 'popgun', 'upgrades', 'can', 'plate', 'balloon', 'golden', 'coin'];
@@ -146,7 +146,7 @@ export class Player {
   private shopAt = 3; private drillAt = 100; private questAt = 0; private goldenAt = -1;
   private busy = 0; private busyShooting = false; private questing: QuestId | null = null;
   private drillPlays = 0; private kind = 0;
-  private balloonIn = YARD.balloonFirst; private balloonLeft = 0; private balloonMine = false; private held = 0;
+  private localIn = 4; private balloonIn = YARD.balloonFirst; private balloonLeft = 0; private balloonMine = false; private held = 0;
   private coinIn = YARD.coinFirst; private coins: { tier: 1 | 2 | 3; left: number; mine: boolean }[] = [];
   /** Buys with the B key and nothing else (the Shed and perks still by hand). */
   quick: Quick = false;
@@ -228,6 +228,12 @@ export class Player {
     }
     for (const c of this.coins) c.left--;
     this.coins = this.coins.filter((c) => c.left > 0);
+    // The stop's own enemy. Its hits pay like cans and are already counted there; this is what beating it adds.
+    if (!plan.local) this.localIn = 4;
+    else if (--this.localIn <= 0) {
+      this.localIn = plan.localEvery * between([0.8, 1.2]) + 6;
+      if (rng() < this.p.active * 0.9) this.book('locals', () => { const from = g.s.lifeTin; g.beaten(); return g.s.lifeTin - from; });
+    }
     const tier = plan.coinTier;
     if (!tier) this.coinIn = YARD.coinFirst;
     else if (--this.coinIn <= 0) {
@@ -252,10 +258,10 @@ export class Player {
   private settled = 0; private show = 0;
   /** A target that has been earned waits for someone aiming at the yard; while it makes its entrance nobody shoots. */
   private entrance() {
-    const g = this.g, id = g.nextTarget();
-    if (!id) return false;
+    const g = this.g, id = g.nextTarget(), local = id ? null : g.nextLocal();
+    if (!id && !local) return false;
     if (this.show) {
-      if (--this.show === 0) g.openTarget(id);
+      if (--this.show === 0) { if (id) g.openTarget(id); else g.meetLocal(local!.id); }
       return true;
     }
     if (++this.settled >= (id === 'can' ? YARD.settleFirst : YARD.settle)) { this.settled = 0; this.show = YARD.entrance; }

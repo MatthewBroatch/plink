@@ -17,7 +17,7 @@ export function newState(now: number): GameState {
     res: { fish: 0, mulch: 0, glow: 0, chalk: 0 }, shed: {}, found: {},
     tickets: 2, ticketT: 0, ribbons: 0, ribbonsEver: 0, perks: {}, prestiges: 0,
     zone: 'backyard', buffs: [], goldenIn: 60, todo: 0, achievements: [], seen: [],
-    stats: { shots: 0, hits: 0, bulls: 0, trackSec: 0, golden: 0, pops: 0, coins: 0, playSec: 0, bestTps: 0, startedAt: now },
+    stats: { shots: 0, hits: 0, bulls: 0, trackSec: 0, golden: 0, pops: 0, coins: 0, locals: 0, playSec: 0, bestTps: 0, startedAt: now },
     settings: structuredClone(DEFAULT_SETTINGS), savedAt: now,
   };
 }
