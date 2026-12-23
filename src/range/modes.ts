@@ -328,7 +328,7 @@ export class Drill implements Mode {
   private clock = 3.0; private said = 4; private t = 0; private score = 0; private hits = 0; private shots = 0; private streak = 0; private best = 0;
   private react: number[] = []; private onTime = 0; private run = 0; private lastRow = -1; private lastKill = 0;
   private later = new Later(); private r: Region; private delays: number[] = []; private wait = -1; private up: Target | null = null; private acc = 0; private grid: { x: number; y: number }[] = [];
-  private done = false;
+  private done = false; private wall = 0;
   private trace: number[] = []; private dealt: Record<string, number> = {}; private size: number; private from: { x: number; y: number } | null = null;
 
   constructor(private s: Stage, readonly def: DrillDef) {
@@ -353,6 +353,8 @@ export class Drill implements Mode {
 
   update(dt: number): void {
     const s = this.s, calm = s.calm();
+    // Against a real person the real clock counts, or a slow computer would buy extra seconds.
+    if (this.def.round?.live) { const now = performance.now(); if (this.wall && !this.waiting) dt = Math.max(dt, (now - this.wall) / 1000); this.wall = now; }
     if (this.phase === 'count') {
       this.plate();
       if (this.waiting) { if (this.said !== 9) { this.said = 9; this.clock = 3; s.hud.banner('Ready?', 'Click to start', calm); } return; }
