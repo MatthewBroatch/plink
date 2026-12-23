@@ -1,9 +1,10 @@
 import type { Sfx, SfxName } from '../core/types';
+import { createBoss, type BossCue } from './boss';
 
 type Opts = { pitch?: number; volume?: number; pan?: number };
 /** Everything is synthesised. Call resume() from a user gesture. */
 export function createSfx(volume: () => number): Sfx & { resume(): void } {
-  let ctx: AudioContext | null = null, out: GainNode, noise: AudioBuffer;
+  let ctx: AudioContext | null = null, out: GainNode, noise: AudioBuffer, boss: ReturnType<typeof createBoss>;
   const last: Partial<Record<SfxName, number>> = {};
   const loops: Record<string, { g: GainNode; f: BiquadFilterNode; o?: OscillatorNode }> = {};
 
@@ -16,6 +17,7 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    boss = createBoss(ctx, out, noise);
   }
 
   function env(at: number, vol: number, attack: number, decay: number, pan: number) {
@@ -41,14 +43,6 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
     if (to !== f) fl.frequency.exponentialRampToValueAtTime(to, t + dur);
     s.connect(fl).connect(env(t, vol * (o.volume ?? 1), 0.002, dur, o.pan ?? 0));
     s.start(t, Math.random()); s.stop(t + dur + 0.05);
-  }
-  /** Noise that climbs and then stops dead. */
-  function swell(o: Opts, dur: number, vol: number, f: number, to: number) {
-    const t = ctx!.currentTime, s = ctx!.createBufferSource(), fl = ctx!.createBiquadFilter();
-    s.buffer = noise; fl.type = 'bandpass'; fl.Q.value = 1.5;
-    fl.frequency.setValueAtTime(f, t); fl.frequency.exponentialRampToValueAtTime(to, t + dur);
-    s.connect(fl).connect(env(t, vol * (o.volume ?? 1), dur * 0.95, dur * 0.05, o.pan ?? 0));
-    s.start(t, Math.random()); s.stop(t + dur + 0.02);
   }
   /** A let-go balloon: a pinched, fluttering squeal that wanders, sinks and fades as it flies away. */
   function squeal(o: Opts, dur: number) {
@@ -78,7 +72,7 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
   const arp = (o: Opts, fs: number[], gap: number, dur: number, vol: number, type: OscillatorType = 'triangle') =>
     fs.forEach((f, i) => tone(o, f, f, dur, vol, type, i * gap));
 
-  const bank: Record<SfxName, (o: Opts) => void> = {
+  const bank: Record<Exclude<SfxName, BossCue>, (o: Opts) => void> = {
     shot: (o) => { tone(o, 320, 90, 0.07, 0.16, 'triangle'); hiss(o, 1800, 0.8, 0.05, 0.14); },
     plink: (o) => can(o, 880 * (0.98 + Math.random() * 0.04), 0.2, 0.26),
     bull: (o) => { can(o, 1175, 0.18, 0.4); tone(o, 587, 587, 0.35, 0.12, 'triangle'); },
@@ -105,7 +99,6 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
     dart: (o) => { tone(o, 190, 70, 0.08, 0.32, 'triangle'); hiss(o, 1400, 1, 0.03, 0.22); },
     whoosh: (o) => hiss(o, 500, 0.9, 0.2, 0.16, 'bandpass', 0, 2200),
     slam: (o) => { tone(o, 120, 38, 0.7, 0.8); hiss(o, 260, 0.7, 0.22, 0.6, 'lowpass'); can(o, 330, 0.12, 0.5); },
-    riser: (o) => { swell(o, 0.8, 0.22, 300, 3200); tone(o, 110, 520, 0.8, 0.07, 'sawtooth'); },
     glass: (o) => {
       hiss(o, 5200, 0.7, 0.09, 0.4, 'highpass');
       for (let i = 0; i < 9; i++) { const f = 2100 + Math.random() * 3600; tone(o, f, f * 0.99, 0.12 + Math.random() * 0.2, 0.07, 'sine', i * 0.035 + Math.random() * 0.03); }
@@ -133,7 +126,7 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
       if (t - (last[name] ?? -1) < 0.018) return; // stacked copies only clip
       last[name] = t;
       out.gain.value = v;
-      bank[name](o);
+      if (name in boss) boss[name as BossCue](o); else bank[name as Exclude<SfxName, BossCue>](o);
     },
     loop(name, level) {
       if (!ctx || ctx.state !== 'running') return;

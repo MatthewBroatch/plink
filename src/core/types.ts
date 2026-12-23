@@ -17,7 +17,8 @@ export type SfxName =
   | 'shot' | 'plink' | 'bull' | 'miss' | 'trackTick' | 'pop' | 'golden' | 'countdown' | 'go'
   | 'drillEnd' | 'rankUp' | 'buy' | 'deny' | 'click' | 'unlock' | 'ribbon'
   | 'splash' | 'reel' | 'catch' | 'snap' | 'blower' | 'rustle' | 'firefly' | 'dart' | 'whoosh'
-  | 'slam' | 'riser' | 'glass' | 'poof' | 'deflate' | 'cloth' | 'squeal' | 'splat';
+  | 'slam' | 'glass' | 'poof' | 'deflate' | 'cloth' | 'squeal' | 'splat'
+  | 'bossIn' | 'bossHit' | 'bossHorn' | 'bossWhip' | 'bossReveal' | 'bossRise' | 'bossTitle' | 'bossOut';
 export interface Sfx {
   /** pitch: 1 = normal. Raise it with combo for the "climbing plinks" feel. */
   play(name: SfxName, opts?: { pitch?: number; volume?: number; pan?: number }): void;

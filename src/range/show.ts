@@ -12,6 +12,8 @@ const HERO: Record<Star, { a: number; b: number; ray: number; burst: string; chi
   golden: { a: 0x12295f, b: 0x1b3f8f, ray: 0xf7b92b, burst: '#e23d28', chips: [PAL.mustard, 0xffe27a, 0xfff6cf, PAL.white] },
   coin: { a: 0x246b57, b: 0x2f8a6e, ray: 0xffe9a8, burst: '#1b3f8f', chips: [0xe0803c, 0xffcb30, PAL.white, 0xffd9a8] },
 };
+/** Every new enemy is announced in a higher key than the last. */
+const KEY: Record<Star, number> = { can: 1, plate: 2 ** (2 / 12), balloon: 2 ** (3 / 12), golden: 2 ** (5 / 12), coin: 2 ** (7 / 12) };
 const CSS = `
 .rg-show>.rg-x,.rg-show>.rg-chase,.rg-show>.rg-tag,.rg-show>.rg-note,.rg-show>.rg-floats{display:none!important}
 .rg-boss{position:absolute;inset:0;overflow:hidden;font-family:'Bowlby One','Arial Black',sans-serif;color:#fbfaf3;contain:strict}
@@ -93,7 +95,7 @@ export class Show {
     o.root.classList.add('rg-show'); o.root.append(this.box);
     // The new lights need new shaders. Building them now hides the wait in the freeze.
     o.renderer.compile(this.scene, this.cam);
-    o.sfx.play('dart', { volume: 1.4, pitch: 0.55 }); if (!o.calm) o.sfx.play('whoosh', { volume: 0.8, pitch: 0.7 });
+    o.sfx.play('bossIn');
   }
 
   private build(keep: <T extends { dispose(): void }>(x: T) => T): THREE.Mesh {
@@ -108,7 +110,7 @@ export class Show {
   }
 
   /** false while it is too early to skip. */
-  skip(): boolean { if (this.t < SKIP || this.leaving >= 0) return false; this.leaving = 0; return true; }
+  skip(): boolean { if (this.t < SKIP || this.leaving >= 0) return false; this.leaving = 0; this.o.sfx.play('bossOut'); return true; }
 
   // ---------- Layout ----------
   private size(w: number, h: number): void {
@@ -134,13 +136,13 @@ export class Show {
   /** Runs each cue once, in order. */
   private cues(list: readonly (readonly [number, () => void])[]): void { while (this.cue < list.length && this.due(list[this.cue]![0])) list[this.cue++]![1](); }
   private hit(power: number): void { if (!this.o.calm) this.shake = Math.max(this.shake, power); }
-  private boom(v: number): void { this.o.sfx.play('slam', { volume: v, pitch: 1.6 - 0.6 * v }); }
+  private boom(v: number): void { this.o.sfx.play('slam', { volume: 0.55 * v, pitch: 1.6 - 0.6 * v }); }
   private spray(x: number, y: number, z: number, n: number, speed: number, up = 1): void {
     for (const b of this.bits) { if (n <= 0) return; if (b.life > 0) continue; n--; const a = Math.random() * 6.283, u = Math.random() * 2 - 1, r = Math.sqrt(1 - u * u), k = speed * (0.4 + Math.random() * 0.8); b.p.set(x, y, z); b.v.set(Math.cos(a) * r * k, u * k + up, Math.sin(a) * r * k * 0.7 + 1); b.life = 0.7 + Math.random() * 0.7; b.s = 0.6 + Math.random() * 1.1; b.w = (Math.random() - 0.5) * 16; }
   }
   private script(): (readonly [number, () => void])[] {
-    const { sfx, star, calm } = this.o, alarm = (i: number) => () => { sfx.play('countdown', { volume: 1.1, pitch: i % 2 ? 0.5 : 0.67 }); sfx.play('drillEnd', { volume: 0.25, pitch: 0.4 }); };
-    const list: (readonly [number, () => void])[] = [[0.14, () => { this.boom(0.8); this.hit(0.6); }], [0.3, alarm(0)], [0.62, alarm(1)], [0.7, () => { if (this.label) this.o.renderer.initTexture(this.label); }], [WHIP - 0.06, () => sfx.play('whoosh', { volume: 1.3, pitch: 1.3 })]];
+    const { sfx, star, calm } = this.o, pitch = KEY[star], horn = () => sfx.play('bossHorn', { pitch });
+    const list: (readonly [number, () => void])[] = [[0.14, () => { sfx.play('bossHit', { pitch }); this.hit(0.6); }], [0.3, horn], [0.62, horn], [0.7, () => { if (this.label) this.o.renderer.initTexture(this.label); }], [WHIP - 0.06, () => sfx.play('bossWhip', { pitch })], [CUT, () => sfx.play('bossReveal', { pitch })], [SLAM + 0.07 - 0.8, () => sfx.play('bossRise', { pitch })]];
     if (!calm) {
       const plink = (v: number, p: number) => () => sfx.play('plink', { volume: v, pitch: p }), at = (s: number, f: () => void): void => { list.push([CUT + s, f]); };
       if (star === 'can') { at(0.05, () => sfx.play('whoosh', { volume: 0.9, pitch: 2.2 })); at(0.4, () => { this.boom(1); this.hit(1); plink(1.6, 0.3)(); this.spray(0, -1.5, 0.4, 46, 6, 4); }); at(0.55, plink(0.5, 0.32)); }
@@ -149,9 +151,8 @@ export class Show {
       if (star === 'balloon') for (const [i, s] of [0.02, 0.26, 0.5].entries()) at(s, () => { sfx.play('blower', { volume: 2.2, pitch: 1 + i * 0.35 }); sfx.play('whoosh', { volume: 0.8, pitch: 0.6 + i * 0.25 }); });
       if (star === 'golden') { for (let i = 0; i < 4; i++) at(0.04 + i * 0.13, () => sfx.play('miss', { volume: 1.2 + i * 0.4, pitch: 0.6 + i * 0.05 })); at(0.6, () => { this.boom(1); this.hit(1); plink(1.2, 0.35)(); }); at(0.86, () => { sfx.play('dart', { volume: 1, pitch: 0.6 }); this.spray(0, -1.4, 0.4, 24, 4, 3); }); }
       if (star === 'coin') for (let i = 1; i < BOUNCE.length - 1; i++) at(i * 0.12, () => { plink(1, 0.9 + i * 0.16)(); this.hit(0.18); const b = this.body.position; this.spray(b.x, b.y, b.z, 7, 3.5, 0.5); });
-      list.push([SLAM + 0.07 - 0.8, () => sfx.play('riser')]); // stops dead as the title lands
     }
-    list.push([SLAM + 0.07, () => { this.boom(1); this.hit(1); sfx.play('golden', { volume: 0.8, pitch: 0.5 }); if (!calm) this.spray(0, -0.6, 1.2, 60, 7, 2.5); }]);
+    list.push([SLAM + 0.07, () => { sfx.play('bossTitle', { pitch }); this.hit(1); if (!calm) this.spray(0, -0.6, 1.2, 60, 7, 2.5); }]);
     list.push([LINE, () => sfx.play('click', { volume: 1.4, pitch: 0.7 })], [OUT - 0.18, () => sfx.play('whoosh', { volume: 1, pitch: 1 })]);
     return list.sort((a, b) => a[0] - b[0]);
   }
