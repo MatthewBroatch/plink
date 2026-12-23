@@ -26,8 +26,15 @@ const CSS = `
 .rg-race{display:none;grid-template-columns:minmax(0,88px) 1fr 58px;gap:4px 8px;align-items:center;margin:7px 4px 0;font-size:13px;font-weight:700}
 .rg-race span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rg-race b{text-align:right;font-size:14px}.rg-race .rg-bar{margin:0;height:9px}.rg-race .rg-them i{background:#c9d6f3}
 .rg-race em{grid-column:1/-1;font-style:normal;text-align:center;font-size:14px;color:#f7b92b}.rg-race em.rg-behind{color:#ffb3a6}
+.rg-fight{padding:9px 14px 10px}.rg-fight .rg-row{grid-template-columns:1fr auto auto auto;gap:10px}.rg-fight .rg-who{font-size:19px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rg-hearts{display:flex;gap:3px}.rg-hearts svg{width:17px;height:16px;display:block}.rg-hearts path{fill:#e23d28;stroke:#fbfaf3;stroke-width:1.5}.rg-hearts .rg-gone path{fill:#12295f;stroke:rgba(251,250,243,.45)}
+.rg-secs{font-size:19px;min-width:28px;text-align:right}.rg-secs.rg-hurry{color:#ff9b8b}
+.rg-three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;margin:8px 2px 0}.rg-three .rg-bar{margin:0;height:11px;border-radius:5px}.rg-three i{background:#e23d28}
+.rg-order{text-align:center;font-size:14px;font-weight:700;margin-top:6px;color:#f7b92b;min-height:17px}
+.rg-splat{position:absolute;pointer-events:none;overflow:visible}
+@media (max-width:520px){.rg-fight .rg-who{font-size:16px}.rg-fight .rg-who.rg-long{font-size:13px}.rg-hearts svg{width:14px;height:13px}.rg-secs{font-size:16px;min-width:24px}.rg-fight .rg-row{gap:7px}}
 .rg-big{position:absolute;left:0;right:0;top:40%;transform:translateY(-50%);text-align:center;font-size:clamp(64px,17vmin,150px);line-height:1;text-shadow:0 5px 0 #12295f,0 0 6px #12295f;display:none}
-.rg-big small{display:block;font-family:'Figtree Variable',Figtree,system-ui,sans-serif;font-weight:700;font-size:18px;margin-top:14px;text-shadow:0 1px 0 #12295f,0 0 5px #12295f;padding:0 20px}
+.rg-big small:not(:empty){background:rgb(18 41 95/.82);border-radius:9px;padding:6px 15px 7px;width:fit-content;max-width:calc(100% - 32px);margin-inline:auto}.rg-big small{display:block;box-sizing:border-box;font-family:'Figtree Variable',Figtree,system-ui,sans-serif;font-weight:700;font-size:18px;margin-top:14px;text-shadow:0 1px 0 #12295f,0 0 5px #12295f;padding:0 20px}
 .rg-note{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:#fbfaf3;color:#12295f;font-weight:600;font-size:14px;border-radius:8px;padding:9px 14px;box-shadow:0 3px 0 rgba(18,41,95,.35);max-width:calc(100% - 32px);box-sizing:border-box;text-align:center;display:none}
 .rg-chase{position:absolute;left:0;top:0;width:0;height:0;will-change:transform;visibility:hidden}
 .rg-chase svg{position:absolute;left:-60px;top:-60px;width:120px;height:120px;overflow:visible}
@@ -38,6 +45,8 @@ const CSS = `
 const el = (cls: string, parent: HTMLElement, html = ''): HTMLDivElement => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; parent.append(d); return d; };
 
 export type FloatStyle = '' | 'crit' | 'bad' | 'gold' | 'sub' | 'pop' | 'popsub';
+/** What a boss fight shows: `bars` is what is left of each of its three stages. */
+export interface FightPlate { name: string; hearts: number; of: number; left: number; bars: readonly number[]; line: string }
 export interface Chase { p: THREE.Vector3; r: number; /** 0..1 */ left: number; chain: number }
 interface Float { el: HTMLDivElement; p: THREE.Vector3; t: number; dur: number; dy: number; on: boolean; w: number; min: number }
 
@@ -48,6 +57,7 @@ export class Hud {
   private plate: HTMLDivElement; private big: HTMLDivElement; private note: HTMLDivElement; private bar: HTMLElement; private nextL: HTMLElement; private nextR: HTMLElement;
   private cells: Record<'time' | 'score' | 'acc' | 'streak', HTMLElement>; private streakLabel: HTMLElement; private timeCell: HTMLElement;
   private raceEl: HTMLDivElement;
+  private fightEl: HTMLDivElement; private fightB: HTMLElement[]; private hearts = -1;
   private tagEl: HTMLDivElement; private tagW = 0;
   private chaseEl: HTMLDivElement; private chaseC: SVGCircleElement[] = []; private chaseB!: HTMLElement; private hunt: Chase | null = null; private lag = 1; private chaseR = 0; private bump = 0;
   private floats: Float[] = []; private fi = 0; private v = new THREE.Vector3(); private last = new Map<HTMLElement, string>();
@@ -68,9 +78,31 @@ export class Hud {
     this.timeCell = this.plate.querySelector<HTMLElement>('.rg-t')!; this.streakLabel = this.plate.querySelector<HTMLElement>('.rg-sl')!; this.bar = this.plate.querySelector<HTMLElement>('i')!; this.nextL = n[0]!; this.nextR = n[1]!;
     this.raceEl = el('rg-race', this.plate, '<span>You</span><div class="rg-bar"><i></i></div><b class="rg-num"></b><span></span><div class="rg-bar rg-them"><i></i></div><b class="rg-num"></b><em></em>');
     this.plate.querySelector('button')!.addEventListener('click', onStop);
+    this.fightEl = el('rg-hud rg-fight', this.root, '<div class="rg-row"><div class="rg-who rg-num"></div><div class="rg-hearts"></div><div class="rg-secs rg-num"></div><button class="rg-stop" type="button">Run</button></div><div class="rg-three"><div class="rg-bar"><i></i></div><div class="rg-bar"><i></i></div><div class="rg-bar"><i></i></div></div><div class="rg-order"></div>');
+    this.fightB = [...this.fightEl.querySelectorAll<HTMLElement>('i')]; this.fightEl.querySelector('button')!.addEventListener('click', onStop);
     this.big = el('rg-big rg-num', this.root); this.note = el('rg-note', this.root); this.note.setAttribute('role', 'status');
   }
   private text(e: HTMLElement, s: string): void { if (this.last.get(e) !== s) { this.last.set(e, s); e.textContent = s; } }
+
+  // ---------- Boss fights ----------
+  boss(f: FightPlate | null): void {
+    this.fightEl.style.display = f ? 'block' : 'none'; if (!f) { this.hearts = -1; return; }
+    const q = (c: string): HTMLElement => this.fightEl.querySelector<HTMLElement>(c)!, secs = q('.rg-secs');
+    this.text(q('.rg-who'), f.name); q('.rg-who').classList.toggle('rg-long', f.name.length > 11); this.text(secs, String(Math.ceil(f.left))); secs.classList.toggle('rg-hurry', f.left <= 10); this.text(q('.rg-order'), f.line);
+    f.bars.forEach((v, i) => { this.fightB[i]!.style.transform = `scaleX(${v.toFixed(3)})`; });
+    if (f.hearts !== this.hearts) {
+      const row = q('.rg-hearts'); this.hearts = f.hearts; row.setAttribute('role', 'img'); row.setAttribute('aria-label', `${f.hearts} of ${f.of} hearts left`);
+      row.innerHTML = Array.from({ length: f.of }, (_, i) => `<svg viewBox="0 0 20 18" class="${i < f.hearts ? '' : 'rg-gone'}"><path d="M10 16.6C3 11.4 1.2 8.6 1.2 5.7A4.4 4.4 0 0 1 10 4.3a4.4 4.4 0 0 1 8.8 1.4c0 2.9-1.8 5.7-8.8 10.9z"/></svg>`).join('');
+    }
+  }
+  /** Something has just hit the player in the face. It slides off. */
+  splat(color: string, calm: boolean): void {
+    const e = el('rg-splat', this.root), n = 15, size = 34 + Math.random() * 14, pts: string[] = [];
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, b = ((i + 0.5) / n) * Math.PI * 2, r = 34 + Math.random() * 15; pts.push(`${i ? 'Q' : 'M'}${i ? `${(50 + Math.cos(a - Math.PI / n) * 20).toFixed(1)} ${(50 + Math.sin(a - Math.PI / n) * 20).toFixed(1)} ` : ''}${(50 + Math.cos(b) * r).toFixed(1)} ${(50 + Math.sin(b) * r).toFixed(1)}`); }
+    e.style.cssText = `left:${12 + Math.random() * 45}%;top:${22 + Math.random() * 28}%;width:${size}vmin;height:${size}vmin`;
+    e.innerHTML = `<svg viewBox="0 0 100 100" width="100%" height="100%" style="overflow:visible"><path d="${pts.join('')}Z" fill="${color}" stroke="#12295f" stroke-width="2" stroke-linejoin="round"/><circle cx="50" cy="50" r="25" fill="${color}"/><ellipse cx="42" cy="40" rx="9" ry="5" fill="#fff" opacity=".45"/></svg>`;
+    e.animate(calm ? [{ opacity: 0.8 }, { opacity: 0 }] : [{ opacity: 0.95, transform: 'scale(.3)' }, { opacity: 0.95, transform: 'scale(1.08)', offset: 0.1 }, { opacity: 0.9, transform: 'scale(1)', offset: 0.3 }, { opacity: 0, transform: 'translateY(16vh) scale(.95,1.2)' }], { duration: calm ? 500 : 1100, easing: 'ease-out' }).onfinish = () => e.remove(); setTimeout(() => e.remove(), 1500);
+  }
 
   // ---------- Crosshair ----------
   crosshair(c: Settings['crosshair']): void {
@@ -172,7 +204,7 @@ export class Hud {
   banner(text: string | null, sub = '', calm = false): void {
     this.big.style.display = text === null ? 'none' : 'block';
     if (text === null) return;
-    this.big.textContent = text;
+    this.big.textContent = text; this.big.style.fontSize = text.length > 10 ? 'clamp(38px,10.5vmin,92px)' : '';
     if (sub) { const s = document.createElement('small'); s.textContent = sub; this.big.append(s); }
     this.bigAnim?.cancel();
     if (!calm) this.bigAnim = this.big.animate([{ transform: 'translateY(-50%) scale(1.5)', opacity: 0.2 }, { transform: 'translateY(-50%) scale(1)', opacity: 1 }], { duration: 170, easing: 'cubic-bezier(.2,1.4,.5,1)' });

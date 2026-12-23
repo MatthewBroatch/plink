@@ -1,7 +1,7 @@
 import type { Game, GameEvent, QuestPayout, DrillPayout, RoundPayout, AwayReport } from '../core/game';
 import { NAME_MAX, challengeLink, cleanName, dayOf, roundOf, untilNext, type Ghost } from '../core/round';
 import { COUNT_SITE, refused } from '../counts';
-import { inviteLink, newRoom, raceOf } from '../live/protocol';
+import { inviteLink, newRoom, questOf, raceOf, type RaceKind } from '../live/protocol';
 import { liveOn, type LiveNow } from '../live/client';
 import { masteryXpAt, skillXpAt } from '../core/game';
 import type { DrillDef, DrillResult, QuestId, QuestResult, Resource, Settings, Sfx } from '../core/types';
@@ -13,6 +13,7 @@ import { UPGRADE } from '../content/upgrades';
 import { DRILLS } from '../content/drills';
 import { COLLECTIBLES } from '../content/collectibles';
 import { DRILL_UNLOCK, PERKS, QUEST_DEFS, RES_NAMES, SHED, SKILLS, TUNE, ZONES } from '../content/meta';
+import { BOSSES } from '../content/bosses';
 import { ACHIEVEMENTS, TODOS } from '../content/goals';
 import { TARGETS, TARGET_STEPS } from '../content/targets';
 import { GUN_LOOKS } from '../content/gun';
@@ -28,7 +29,9 @@ export interface Actions {
   startQuest(id: QuestId, practice: boolean): void;
   /** Live races: looking for one goes on behind everything else. */
   live(): LiveNow;
-  findRace(room: string | null): void;
+  findRace(room: string | null, kind: RaceKind): void;
+  /** Have it out with a boss that got away, now. */
+  fightBoss(): void;
   stopRace(): void;
   answerRace(yes: boolean): void;
   settingsChanged(): void;
@@ -75,7 +78,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
       rv.flow && h('div.flow', { title: 'Flow multiplies all tin. Keep hitting things to fill it.' },
         h('span', null, 'Flow'), v.bar('b.bar', () => s().flow), v.text('strong', () => mult(Math.round(game.flowMult() * 100) / 100))),
       game.mods().streak > 0 && streakPlate(v),
-      ...s().buffs.map((b) => h('div.buff', null, h('span', null, `${b.name} ${mult(b.mult)}`), v.bar('b.bar', () => { const x = s().buffs.find((y) => y.id === b.id); return x ? x.left / x.total : 0; }))),
+      ...s().buffs.map((b) => h('div.buff', null, h('span', null, `${b.name} ${mult(b.mult)}`), v.bar('b.bar', () => { const x = s().buffs.find((y) => y.id === b.id); return x ? x.left / x.total : 0; }), b.total > 600 && v.text('small', () => time(Math.ceil((s().buffs.find((y) => y.id === b.id)?.left ?? 0) / 60) * 60)))),
       act.live().at === 'queue' && h('div.flow.seek', null, h('i'), v.text('span', looking)),
       rv.todo && todo && ready() && h('div.todo', null, h('span', null, 'To do'), h('strong', null, todo.text), todo.at && v.bar('b.bar', () => { const [a, n] = todo.at!(game); return a / n; })),
       rv.next && v.block('div.next', () => nextUp(game)?.name ?? '', () => { const n = nextUp(game)!; return [h('span', null, `Next: ${n.name}`), v.bar('b.bar', () => nextUp(game)?.at ?? 1), v.text('small', () => { const m = nextUp(game); return m ? `${fmt(m.have)} of ${fmt(m.need)} tin` : ''; })]; }),
@@ -83,25 +86,29 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   });
   const gear = h('button.gear', { id: 'open-settings', 'aria-label': 'Settings', onclick: () => { sfx.play('click'); settings(); } }, svg(GEAR));
   // The way into the shop, and the quick-buy plate once it is earned.
-  const keys = new View('div.keys', () => { const o = game.suggest(); return game.perk('quick') ? o.kind + o.id : ''; }, (v) => {
-    const o = game.suggest(), left = () => (s().tin >= game.suggest().cost ? 1 : s().tin / game.suggest().cost);
-    const what = o.kind === 'helper' ? `Hire ${o.name}` : o.kind === 'rig' ? (s().rig ? 'Improve your gun' : 'Get the popgun') : o.kind === 'target' ? `Level up ${o.name}` : o.name;
+  const keys = new View('div.keys', () => String(game.perk('quick')), (v) => {
+    const left = () => (s().tin >= game.suggest().cost ? 1 : s().tin / game.suggest().cost);
+    const what = () => { const o = game.suggest(); return o.kind === 'helper' ? `Hire ${o.name}` : o.kind === 'rig' ? (s().rig ? 'Improve your gun' : 'Get the popgun') : o.kind === 'target' ? `Level up ${o.name}` : o.name; };
     return [
-      game.perk('quick') > 0 && lit(v, h('button.key.quick', { id: 'quick-buy', onclick: () => buy(game.buySuggested()) }, h('kbd', null, 'B'), h('div', null, h('span', null, what), v.bar('b.bar', left)), v.text('strong', () => fmt(game.suggest().cost))), () => left() >= 1),
+      game.perk('quick') > 0 && lit(v, h('button.key.quick', { id: 'quick-buy', onclick: () => buy(game.buySuggested()) }, h('kbd', null, 'B'), h('div', null, v.text('span', what), v.bar('b.bar', left)), v.text('strong', () => fmt(game.suggest().cost))), () => left() >= 1),
       lit(v, h('button.key', { id: 'open-shop', onclick: () => { sfx.play('click'); openShop(); } }, h('kbd', null, 'E'), h('span', null, 'Shop')), () => game.canAfford()),
     ];
   });
   keys.el.hidden = true;
   /** What the search is up to, in a few words. */
-  function looking(): string { const l = act.live(); return l.at !== 'queue' ? '' : !l.online && Date.now() - l.since > 4000 ? 'Reconnecting…' : `${l.room ? 'Waiting for your friend' : 'Looking for a race'} ${time((Date.now() - l.since) / 1000)}`; }
+  function looking(): string { const l = act.live(); return l.at !== 'queue' ? '' : !l.online && Date.now() - l.since > 4000 ? 'Reconnecting…' : `${l.room ? 'Waiting for your friend' : l.kind === 'quest' ? 'Looking for a quest race' : 'Looking for a race'} ${time((Date.now() - l.since) / 1000)}`; }
+  const raceName = (kind: RaceKind, seed: number): string => { if (kind === 'quest') { const q = questOf(seed); return `${q.name}: ${q.blurb}`; } const d = raceOf(seed); return `${d.name}: ${d.round.twist.text}`; };
+  const prize = (kind: RaceKind) => `${mult(kind === 'quest' ? TUNE.questerMult : TUNE.champMult)} tin for an hour`;
+  /** Both sorts share a card. A quest race is free, and its boost is separate. */
+  const wins = (kind: RaceKind) => (kind === 'quest' ? s().liveQuests : s().live);
   // Someone is there: this sits above everything, shop included, and F answers it without letting go of the mouse.
   const call = new View('div.call', () => { const l = act.live(); return l.at === 'found' ? `f${l.seed}${l.yes}` : l.at === 'race' && l.home ? 'home' : ''; }, (v) => {
     const l = act.live();
     if (l.at === 'race' && l.home) return [h('strong', null, `Waiting for ${l.foe} to finish`)];
     if (l.at !== 'found') return [];
-    const d = raceOf(l.seed);
-    if (l.yes) return [h('strong', null, `You’re in. Waiting for ${l.foe}`), h('span', null, `${d.name}: ${d.round.twist.text}`)];
-    return [h('strong', null, `${l.foe} is up for a race`), h('span', null, `${d.name}: ${d.round.twist.text}`), v.bar('b.bar', () => { const x = act.live(); return x.at === 'found' ? Math.max(0, (x.till - Date.now()) / 15_000) : 0; }),
+    const what = raceName(l.kind, l.seed);
+    if (l.yes) return [h('strong', null, `You’re in. Waiting for ${l.foe}`), h('span', null, what)];
+    return [h('strong', null, `${l.foe} is up for a ${l.kind === 'quest' ? 'quest race' : 'race'}`), h('span', null, what), v.bar('b.bar', () => { const x = act.live(); return x.at === 'found' ? Math.max(0, (x.till - Date.now()) / 15_000) : 0; }),
       h('div', null, h('button.quiet', { id: 'race-no', onclick: () => act.answerRace(false) }, 'Skip'), h('button.go', { id: 'race-yes', onclick: () => act.answerRace(true) }, 'Race', h('kbd', null, 'F')))];
   });
   const promptEl = h('button.prompt', { id: 'prompt', hidden: true, onclick: () => usePrompt() });
@@ -117,7 +124,25 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   const shade = h('div.shop-shade', { hidden: true, onclick: (e: Event) => { if (e.target === shade) closeShop(); } }, panel);
   root.replaceChildren(stage, shade, quest, modalHost, call.el, fps);
 
-  const buy = (ok: boolean) => { sfx.play(ok ? 'buy' : 'deny'); if (ok) tick(); };
+  let rang = 0;
+  const buy = (ok: boolean) => { const now = performance.now(); if (!ok || now - rang > 85) { rang = now; sfx.play(ok ? 'buy' : 'deny'); } if (ok) tick(); };
+  // Shopping Spree: a button held down buys again and again, a little faster as it goes, and waits when the tin runs out.
+  let spree: { id: string; next: number; n: number } | null = null, ate = 0;
+  const HOLDS = /^(quick-buy|buy-|target-)/;
+  const grab = (id: string) => { if (game.perk('hold') && HOLDS.test(id)) spree = { id, next: performance.now() + 380, n: 0 }; };
+  const drop = () => { if (spree?.n) ate = performance.now() + 60; spree = null; };
+  setInterval(() => {
+    if (!spree || performance.now() < spree.next) return;
+    const b = document.getElementById(spree.id);
+    if (!b || !b.offsetParent || document.hidden) { spree = null; return; }
+    if (!/\b(lit|can)\b/.test(b.className)) return;
+    spree.n++; spree.next = performance.now() + Math.max(50, 130 - spree.n * 6); b.click();
+  }, 25);
+  root.addEventListener('pointerdown', (e) => { const b = (e.target as Element).closest?.('button'); if (b && !e.button) grab(b.id); });
+  for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, drop);
+  // Letting go is not one more buy, and a long press on a phone is not a menu.
+  root.addEventListener('click', (e) => { if (e.isTrusted && performance.now() < ate && HOLDS.test((e.target as Element).closest?.('button')?.id ?? '')) { e.stopPropagation(); e.preventDefault(); } }, true);
+  root.addEventListener('contextmenu', (e) => { if ((e.target as Element).closest?.('button')) e.preventDefault(); });
   const price = (v: View, get: () => string, can: () => boolean, onclick: () => void, id: string, label = '') => {
     const b = h('button.buy', { id, onclick }, label && h('small', null, label), v.text('span', get));
     v.watch(can, (c) => { b.classList.toggle('can', c); b.setAttribute('aria-disabled', String(!c)); });
@@ -165,14 +190,30 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     ];
   });
 
+  // ---------- The boss ----------
+  /** What is known about the boss here: how near it is, and a way to call it back after a defeat. */
+  function bossCard(v: View) {
+    const b = game.bossHere(), st = s().boss, met = !!st.beaten[b.id] || st.losses > 0, near = game.bossDue();
+    if (!near && !met && s().runTin < b.at * 0.02) return false;
+    const can = () => game.canCallBoss(), go = h('button.go', { id: 'boss-fight', onclick: () => { if (can()) act.fightBoss(); else sfx.play('deny'); } }, st.lost ? 'Fight it again' : 'Bring it on');
+    v.watch(can, (c) => { go.setAttribute('aria-disabled', String(!c)); });
+    return h('div.card.boss', null,
+      h('p.kind', null, 'Boss'), h('div.card-top', null, h('strong', null, met || near ? b.name : 'Something big'), !!st.beaten[b.id] && h('em', null, `Beaten ${st.beaten[b.id]}`)),
+      h('p', null, near || met ? b.line : 'It has heard about all this tin.'),
+      h('div.facts', null, h('span', null, `A win pays ${pct(TUNE.bossRibbons)} more ribbons this trip${st.run ? ` (${st.run} so far)` : ''}`), !st.beaten[b.id] && h('span', null, `The first lifts all tin ${pct(TUNE.bossTrophy)}, for good`), st.loot >= 1 && h('span', null, `It has ${fmt(st.loot)} of your tin`)),
+      near ? h('div.card-foot', null, v.text('span', () => (st.lost ? 'It got away' : st.rest > 0 ? `Back in ${time(st.rest)}` : 'It’s here. Go and aim.')), go)
+        : v.bar('b.bar', () => gateProgress(s().runTin, b.at)));
+  }
+
   // ---------- Yard: the popgun and what it shoots at ----------
-  const yard = new View('div.view', () => [rv.targets, game.gunLook(), JSON.stringify(s().targets), s().upgrades.length, game.openUpgrades().map((u) => u.id)].join('|'), (v) => {
+  const yard = new View('div.view', () => [JSON.stringify([s().boss.beaten, s().boss.run, s().boss.lost, s().boss.loot]), s().zone, game.bossDue(), s().runTin >= game.bossHere().at * 0.02, rv.targets, game.gunLook(), JSON.stringify(s().targets), s().upgrades.length, game.openUpgrades().map((u) => u.id)].join('|'), (v) => {
     const look = game.gunNext(), from = GUN_LOOKS[game.gunLook()]!.at;
     return [
       lit(v, h('div.row', null, svg(s().rig ? RIG_ICON : TWIG_ICON, 'pic'),
         h('div.info', null, h('strong', null, game.gunName()), v.text('span', () => `Level ${s().rig}. A hit pays about ${fmt(game.shotValue())}. Next level: ${mult(Math.round(game.rigValue(s().rig + 1) / game.rigValue() * 10) / 10)} gun power`),
           look && v.bar('b.bar', () => (s().rig - from) / (look.at - from)), h('small', null, look ? `New look at level ${look.at}` : 'The grandest there is')),
         price(v, () => fmt(game.rigCost()), () => s().tin >= game.rigCost(), () => buy(game.buyRig()), 'buy-rig', s().rig ? 'Improve' : 'Swap it')), () => s().tin >= game.rigCost()),
+      rv.targets && bossCard(v),
       ...upgradeList(v, true),
       rv.targets && h('h2', null, 'Targets'),
       ...(rv.targets ? TARGETS : []).filter((_, i) => game.targetVisible(i)).map((d) => {
@@ -210,20 +251,22 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
         h('button.go', { id: 'daily-play', onclick: () => race(day, mine(day)) }, done ? 'Go again' : 'Play')),
       r && h('div.rival', null, h('span', null, h('b', null, r.name), ` got ${num(r.trace.at(-1)!)} in round ${r.day}${r.beaten ? '. You beat it.' : ''}`), h('button.quiet', { id: 'rival', onclick: () => race(r.day, r) }, 'Race')));
   }
-  function liveCard(v: View) {
-    const l = act.live(), idle = l.at === 'off';
+  function liveCard(v: View, kind: RaceKind) {
+    const l = act.live(), idle = l.at === 'off', q = kind === 'quest', id = q ? 'qlive' : 'live', free = () => q || entry(), book = wins(kind);
+    const other = !idle && l.kind !== kind;
     return h('div.card.live', null,
-      h('p.kind', null, 'Live race'),
-      h('div.card-top', null, h('strong', null, 'You against someone, right now'), s().live.races > 0 && h('em', null, `${s().live.wins} of ${s().live.races} won`)),
-      h('p', null, `Thirty seconds, a surprise drill, the same targets for both. The winner gets ${mult(TUNE.champMult)} tin for ${TUNE.champSec / 60} minutes.`),
-      h('div.facts', null, h('span', null, 'Takes a ticket when it starts'), h('span', null, `You have ${s().tickets}`)),
-      idle ? h('div.card-foot', null, h('button.quiet', { id: 'live-invite', onclick: () => entry() && invite() }, 'Invite a friend'), h('button.go', { id: 'live-find', onclick: () => entry() && (sfx.play('click'), act.findRace(null), tick()) }, 'Find a race'))
-        : h('div.card-foot', null, v.text('span', () => looking() || 'Race on'), h('button.quiet', { id: 'live-stop', onclick: () => { act.stopRace(); tick(); } }, 'Stop looking')),
-      !idle && h('p.note', null, 'Carry on playing. We’ll call you when someone turns up.'));
+      h('p.kind', null, q ? 'Live quest race' : 'Live race'),
+      h('div.card-top', null, h('strong', null, 'You against someone, right now'), book.races > 0 && h('em', null, `${book.wins} of ${book.races} won`)),
+      h('p', null, q ? `Half a minute of a surprise side quest, the same for both, on level terms. The winner gets ${prize(kind)}, on top of any other boost.` : `Thirty seconds, a surprise drill, the same targets for both. The winner gets ${prize(kind)}.`),
+      h('div.facts', null, q ? h('span', null, 'Free, every time') : h('span', null, `Takes a ticket when it starts. You have ${s().tickets}`), h('span', null, 'Each win adds an hour')),
+      other ? h('p.note', null, `You’re already looking for ${q ? 'a race' : 'a quest race'}. One at a time.`)
+        : idle ? h('div.card-foot', null, h('button.quiet', { id: `${id}-invite`, onclick: () => free() && invite(kind) }, 'Invite a friend'), h('button.go', { id: `${id}-find`, onclick: () => free() && (sfx.play('click'), act.findRace(null, kind), tick()) }, 'Find a race'))
+        : h('div.card-foot', null, v.text('span', () => looking() || 'Race on'), h('button.quiet', { id: `${id}-stop`, onclick: () => { act.stopRace(); tick(); } }, 'Stop looking')),
+      !idle && !other && h('p.note', null, 'Carry on playing. We’ll call you when someone turns up.'));
   }
   function entry(): boolean { if (s().tickets > 0) return true; sfx.play('deny'); toast('No tickets', 'A live race takes one. They print every few minutes.'); return false; }
-  const drills = new View('div.view', () => [act.live().at, s().live.races, s().tickets, today(), s().daily.day, s().daily.tries, s().rival?.name, s().rival?.day, s().rival?.beaten].join() + DRILLS.map((d) => [+game.drillOpen(d.id), s().drills[d.id]?.plays ?? 0].join(':')).join() + s().xp.speed.toFixed(0).length, (v) => [
-    dailyCard(v), liveOn() && liveCard(v),
+  const drills = new View('div.view', () => [act.live().at, act.live().kind, s().live.races, s().tickets, today(), s().daily.day, s().daily.tries, s().rival?.name, s().rival?.day, s().rival?.beaten].join() + DRILLS.map((d) => [+game.drillOpen(d.id), s().drills[d.id]?.plays ?? 0].join(':')).join() + s().xp.speed.toFixed(0).length, (v) => [
+    dailyCard(v), liveOn() && liveCard(v, 'drill'),
     h('p.lead', null, 'Thirty seconds, one skill. Your best rank in each drill raises all tin by 6% a step, for good.'),
     // One locked drill at most: what is next, not everything that is missing.
     ...DRILLS.filter((d) => game.drillOpen(d.id) || d === DRILLS.find((x) => !game.drillOpen(x.id))).map((d) => {
@@ -242,9 +285,10 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   ]);
 
   // ---------- Quests ----------
-  const quests = new View('div.view', () => [Math.floor(s().tickets), ...QUEST_DEFS.map((q) => [+game.questOpen(q.id), s().quests[q.id].plays].join(':'))].join(), (v) => [
+  const quests = new View('div.view', () => [act.live().at, act.live().kind, s().liveQuests.races, Math.floor(s().tickets), ...QUEST_DEFS.map((q) => [+game.questOpen(q.id), s().quests[q.id].plays].join(':'))].join(), (v) => [
     h('div.tickets', null, svg(TICKET), h('div', null, h('strong', null, `${s().tickets} ${s().tickets === 1 ? 'ticket' : 'tickets'}`),
       v.text('span', () => s().tickets >= game.ticketMax() ? 'Full. Go and play.' : `Next one in ${time(game.ticketEvery() - s().ticketT)}`))),
+    liveOn() && liveCard(v, 'quest'),
     ...QUEST_DEFS.filter((q) => game.questOpen(q.id) || q === QUEST_DEFS.find((x) => !game.questOpen(x.id))).map((q) => {
       if (!game.questOpen(q.id)) return h('div.card.locked', null, h('strong', null, q.name), h('span', null, `Opens at ${fmt(q.unlock)} tin earned`), v.bar('b.bar', () => gateProgress(s().lifeTin, q.unlock)));
       const m = game.mastery(q.id), st = s().quests[q.id], has = s().tickets > 0;
@@ -286,7 +330,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
       h('p.lead', null, 'Sell the lot and start again somewhere better. You keep your aim, ranks, Shed, finds and ribbons. Every ribbon you ever win raises all tin, for good.'),
       go,
       h('div.head', null, h('h2', null, 'Perks'), h('span.purse', null, svg(RIBBON), `${fmt(s().ribbons)} to spend`)),
-      ...PERKS.map((p) => {
+      ...PERKS.filter((p) => !p.after || game.perk(p.after)).map((p) => {
         const l = game.perk(p.id), done = l >= p.max, can = () => !done && s().ribbons >= game.perkCost(p.id);
         return lit(v, h('div.row', null, h('div.info', null, h('strong', null, p.name), h('span', null, p.per)), h('em', null, String(l)),
           done ? h('span.max', null, 'Finished') : price(v, () => fmt(game.perkCost(p.id)), can, () => buy(game.buyPerk(p.id)), `perk-${p.id}`, 'Ribbons')), can);
@@ -310,7 +354,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   }
 
   // ---------- Almanac ----------
-  const almanac = new View('div.view', () => [s().achievements.length, game.collected(), SKILLS.map((k) => game.level(k.id)), game.rankPoints(), s().ribbonsEver, s().perks.word, s().zone].join('|'), (v) => [
+  const almanac = new View('div.view', () => [s().achievements.length, game.collected(), SKILLS.map((k) => game.level(k.id)), game.rankPoints(), JSON.stringify(s().boss.beaten), s().ribbonsEver, s().perks.word, s().zone].join('|'), (v) => [
     h('h2', null, 'Your aim'),
     ...SKILLS.map((k) => { const l = game.level(k.id); return h('div.skill', null, h('div', null, h('strong', null, `${k.name} ${l}`), h('span', null, k.effect)), v.bar('b.bar', () => (s().xp[k.id] - skillXpAt(l)) / (skillXpAt(l + 1) - skillXpAt(l)))); }),
     h('h2', null, 'Where your tin comes from'),
@@ -328,6 +372,8 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
         return h(`div.find.${c.rarity}${n ? '' : '.unknown'}`, null, h('strong', null, n ? c.name : 'Not found yet'), n > 1 && h('em', null, `x${n}`), h('span', null, n ? c.blurb : c.rarity[0].toUpperCase() + c.rarity.slice(1)));
       }));
     }),
+    (game.trophies() > 0 || s().boss.losses > 0) && h('div.head', null, h('h2', null, 'Boss trophies'), h('span', null, `${game.trophies()} of ${BOSSES.length}, ${pct(TUNE.bossTrophy)} tin each`)),
+    (game.trophies() > 0 || s().boss.losses > 0) && h('div.finds', null, ...BOSSES.map((b) => { const n = s().boss.beaten[b.id] ?? 0; return h(`div.find.legendary${n ? '' : '.unknown'}`, null, h('strong', null, n ? b.name : 'Not beaten yet'), n > 1 && h('em', null, `x${n}`), h('span', null, n ? b.beaten : ZONES.find((z) => z.id === b.zone)!.name)); })),
     h('div.head', null, h('h2', null, 'Achievements'), h('span', null, `${s().achievements.length} of ${ACHIEVEMENTS.length}, 1% each`)),
     h('div.achs', null, ...ACHIEVEMENTS.map((a) => h(s().achievements.includes(a.id) ? 'div.ach.got' : 'div.ach', null, h('strong', null, a.name), h('span', null, a.text)))),
   ]);
@@ -417,33 +463,36 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
       h('p.note', null, 'Your name and score travel inside the link. They are not stored anywhere else.'),
     ], [{ label: 'Done' }], 'settings');
   }
-  function invite() {
+  function invite(kind: RaceKind) {
     const room = newRoom(), text = h('textarea', { id: 'invite-text', rows: '3', readonly: true, 'aria-label': 'Your invite' }) as HTMLTextAreaElement, note = h('p.note', { role: 'status' });
-    text.value = `Race me live in PLINK, right now:\n${inviteLink(location.href, room)}`;
+    text.value = `Race me live in PLINK, right now:\n${inviteLink(location.href, room, kind)}`;
     const name = h('input', { id: 'my-name', type: 'text', maxlength: NAME_MAX, value: s().name, placeholder: 'Your name', autocomplete: 'nickname', spellcheck: 'false', oninput: () => { s().name = cleanName((name as HTMLInputElement).value); } });
-    const wait = () => { act.findRace(room); act.count('live-invite'); tick(); }; // a quick friend must not find the room empty
+    const wait = () => { act.findRace(room, kind); act.count('live-invite'); tick(); }; // a quick friend must not find the room empty
     const copy = () => { text.select(); navigator.clipboard?.writeText(text.value).then(() => { note.textContent = 'Copied. Paste it to a friend.'; }, () => { note.textContent = 'Copy it from the box.'; }); wait(); };
     modal('Invite a friend', [
       h('p', null, 'Send this, then carry on playing. We’ll call you as soon as they open it.'),
       h('label.field.wide', { for: 'my-name' }, h('span', null, 'Your name'), name), text,
       h('div.btns.left', null, h('button.go', { id: 'copy-invite', onclick: copy }, 'Copy'), typeof navigator.share === 'function' && h('button.quiet', { onclick: () => { navigator.share!({ text: text.value }).then(wait, () => { /* changed their mind */ }); } }, 'Send with…')), note,
       h('p.note', null, 'Keep the game open: the link works while you are here. Your friend sees your name and score, and neither is kept.'),
-    ], [{ label: 'Cancel', run: () => { act.stopRace(); tick(); } }, { label: 'Wait for them', main: true, run: () => { act.findRace(room); tick(); } }], 'settings');
+    ], [{ label: 'Cancel', run: () => { act.stopRace(); tick(); } }, { label: 'Wait for them', main: true, run: () => { act.findRace(room, kind); tick(); } }], 'settings');
   }
   /** A friend's live invite. */
-  function invited(room: string) {
-    modal('A friend wants a live race', [
-      h('p', null, 'Thirty seconds, a surprise drill, and the same targets for both of you at the same moment.'),
-      h('div.gain', null, h('span', null, 'The winner gets'), h('strong', null, `${mult(TUNE.champMult)} tin for ${TUNE.champSec / 60} minutes`)), h('p', null, 'It takes one ticket.'),
-    ], [{ label: 'Not now' }, { label: 'I’m in', main: true, run: () => { if (entry()) { act.findRace(room); tick(); } } }]);
+  function invited(room: string, kind: RaceKind) {
+    const q = kind === 'quest';
+    modal(q ? 'A friend wants a quest race' : 'A friend wants a live race', [
+      h('p', null, q ? 'Half a minute of a surprise side quest, the same for both of you.' : 'Thirty seconds, a surprise drill, and the same targets for both of you at the same moment.'),
+      h('div.gain', null, h('span', null, 'The winner gets'), h('strong', null, prize(kind))), h('p', null, q ? 'It’s free.' : 'It takes one ticket.'),
+    ], [{ label: 'Not now' }, { label: 'I’m in', main: true, run: () => { if (q || entry()) { act.findRace(room, kind); tick(); } } }]);
   }
-  function raceResult(r: { you: number; them: number; won: boolean | null; left: boolean; foe: string; room: string | null }, tin: number) {
+  function raceResult(r: { you: number; them: number; won: boolean | null; left: boolean; foe: string; room: string | null; kind: RaceKind }, tin: number) {
+    const q = r.kind === 'quest', left = s().buffs.find((b) => b.id === (q ? 'quester' : 'champ'))?.left ?? 0;
     sfx.play(r.won ? 'rankUp' : 'drillEnd');
     modal(r.won ? `You beat ${r.foe}` : r.won === null ? 'Dead heat' : `${r.foe} wins`, [
       h('div.score', null, h('strong', null, num(r.you)), h('span', null, r.left ? `${r.foe} left before the end` : r.won === null ? `Exactly the same as ${r.foe}` : `${num(Math.abs(r.you - r.them))} ${r.won ? 'ahead' : 'behind'}`)),
       h('div.sources', null, h('div', null, h('span', null, r.foe), h('strong', null, num(r.them))),
-        h('div', null, h('span', null, r.won ? 'Your prize' : r.won === null ? 'Your ticket' : 'For your trouble'), h('strong', null, r.won ? `${mult(TUNE.champMult)} tin for ${TUNE.champSec / 60} minutes` : r.won === null ? 'Back in your pocket' : `+${fmt(tin)} tin`))),
-    ], [{ label: r.room ? 'Race again' : 'Find another', run: () => { if (entry()) { act.findRace(r.room); tick(); } } }, { label: 'Back to the yard', main: true }], r.won ? 'up' : '');
+        h('div', null, h('span', null, r.won ? 'Your prize' : r.won === null && !q ? 'Your ticket' : 'For your trouble'), h('strong', null, r.won ? prize(r.kind) : r.won === null && !q ? 'Back in your pocket' : `+${fmt(tin)} tin`)),
+        r.won && left > TUNE.champSec + 60 && h('div', null, h('span', null, 'Boost left'), h('strong', null, time(Math.round(left / 60) * 60)))),
+    ], [{ label: r.room ? 'Race again' : 'Find another', run: () => { if (q || entry()) { act.findRace(r.room, r.kind); tick(); } } }, { label: 'Back to the yard', main: true }], r.won ? 'up' : '');
   }
   /** Someone followed a friend's link. It works from the very first second, before there is even a yard. */
   function challenged(day: number, ghost: Ghost) {
@@ -610,6 +659,12 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     promptEl.className = `prompt ${prompt.kind}${shopOpen() ? ' under' : ''}`;
     promptEl.replaceChildren(...[prompt.run && h('kbd', null, 'F'), h('div', null, h('strong', null, prompt.title), prompt.text && h('span', null, prompt.text))].filter((x): x is HTMLElement => !!x));
   }
+  /** Straight after a fight. A defeat offers a rematch while it still stings. */
+  function bossOver(won: boolean | null) {
+    layout();
+    if (won !== false) return;
+    prompt = { id: 'boss', kind: 'idea', title: `${game.bossHere().name} is gloating`, text: 'Fight it again', run: () => act.fightBoss() }; promptTill = clock() + 30; ideaAfter = Math.max(ideaAfter, clock() + 60);
+  }
   function usePrompt() {
     const p = prompt;
     if (!p?.run) return;
@@ -640,7 +695,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   function tick() { layout(); hud.update(); call.update(); call.el.hidden = !call.el.childElementCount; root.classList.toggle('calling', !call.el.hidden); if (!keys.el.hidden) keys.update(); if (shopOpen()) views[tab].update(); unlocks(); guide(); }
   show('yard'); tick();
   return {
-    range, tick, toast, invited, raceResult, drillResult, roundResult, challenged, questResult, away, openQuest, closeQuest, show,
+    range, tick, toast, bossOver, invited, raceResult, drillResult, roundResult, challenged, questResult, away, openQuest, closeQuest, show,
     frame() { const t = fmt(Math.floor(s().tin)); if (tin.textContent !== t) tin.textContent = t; countFrame(); },
     focus(on: boolean) { if (on) closeShop(false); root.classList.toggle('focus', on); },
     /** Aiming and shopping exclude each other: whoever takes the mouse closes the other. */
@@ -649,7 +704,8 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     canShop: () => rv.shop,
     tabOpen,
     usePrompt,
-    quickBuy() { if (game.perk('quick')) buy(game.buySuggested()); },
+    quickBuy() { if (!game.perk('quick')) return; buy(game.buySuggested()); grab('quick-buy'); },
+    quickDone: drop,
     dialogOpen: () => modalHost.childElementCount > 0,
     closeDialogs() { modalHost.replaceChildren(); },
   };

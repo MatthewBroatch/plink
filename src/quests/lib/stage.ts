@@ -1,6 +1,6 @@
 import type { QuestCtx, QuestHandle, QuestResult } from '../../core/types';
 import { C, Floats, type G, Particles, body, label, outlined, plate, sign, wrap } from './draw';
-import { clamp, outBack } from './util';
+import { clamp, mulberry, outBack, rnd } from './util';
 
 export interface View { w: number; h: number; dpr: number; /** size unit: about 0.62 on a phone, 1.2 on a laptop */ u: number }
 export interface Pointer {
@@ -30,6 +30,8 @@ export interface Env {
   shake(px: number): void;
   /** Finish before the clock does (all darts thrown). */
   endEarly(delay: number): void;
+  /** Whatever `make` rolls is the same for both players of a live race: the nth call of a kind always meets the same dice. Otherwise it just runs. */
+  seeded<T>(kind: string, make: () => T): T;
 }
 export interface Game {
   resize(v: View): void;
@@ -42,6 +44,8 @@ export interface Game {
   /** Touch only. While true, dragging anywhere steers the aim from where it is, so the finger never covers it. */
   drag?(): boolean;
   result(): QuestResult;
+  /** Points so far, for a live race. May go down. */
+  points(): number;
   dispose?(): void;
   /** Dev harness only: what a scripted player can see. */
   probe?(): unknown;
@@ -68,7 +72,9 @@ export const questDebug = {
 const READ = 2.1, BEAT = 0.7, OVER = 1.3;
 
 export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (env: Env) => Game): QuestHandle {
-  const settings = ctx.settings();
+  const settings = ctx.settings(), race = ctx.race;
+  if (race) spec = { ...spec, seconds: race.seconds };
+  const rolls: Record<string, number> = {};
   const root = document.createElement('div');
   root.style.cssText = 'position:absolute;inset:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;';
   const canvas = document.createElement('canvas');
@@ -87,6 +93,12 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
     left: spec.seconds, total: spec.seconds, playing: false,
     shake(px) { if (!settings.reducedMotion) shake = Math.max(shake, px); },
     endEarly(delay) { if (phase === 'play' && env.left > delay) { env.left = delay; overWord = 'Done!'; } },
+    seeded(kind, make) {
+      if (!race) return make();
+      const n = rolls[kind] = (rolls[kind] ?? 0) + 1, was = rnd.f;
+      let h = race.seed ^ Math.imul(n, 0x9e3779b1); for (const c of kind) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+      rnd.f = mulberry(h); try { return make(); } finally { rnd.f = was; }
+    },
   };
   const kit = spec.toys.filter((_, i) => env.mastery >= (i + 1) * 5);
 
@@ -108,6 +120,7 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
 
   const hush = () => { ctx.sfx.loop('blower', 0); ctx.sfx.loop('reel', 0); ctx.sfx.loop('trackTick', 0); };
 
+  const points = () => Math.max(0, Math.round(game.points()));
   const step = (dt: number) => {
     time += dt; phaseT += dt;
     if (phase === 'intro') {
@@ -121,6 +134,7 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
       lastSec = s;
       if (env.left <= 0) {
         env.left = 0; env.playing = false; phase = 'over'; phaseT = 0; ptr.down = false; hush(); ctx.sfx.play('drillEnd');
+        race?.done(points());
       }
     } else if (phase === 'over' && phaseT > overFor) {
       phase = 'done'; hush();
@@ -128,6 +142,7 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
       if (dead) return;
     }
     game.update(dt, time);
+    if (race && env.playing) race.tell(points());
     env.fx.update(dt); env.floats.update(dt);
     shake *= Math.exp(-9 * dt); if (shake < 0.3) shake = 0;
   };
@@ -149,6 +164,18 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
       label(g, c.value, cx + dx * s, y + 28, sign(px), C.white);
       label(g, c.label, cx + dx * s, y + 47, body(13, 500), 'rgba(251,250,243,.8)');
     }
+    if (race) {
+      const you = points(), them = race.them(), top = Math.max(you, them, 60), beside = W - x - w > 268, rx = beside ? x + w + 8 : x, rw = beside ? 252 : w, by = beside ? y + 7 : y + ph + 6;
+      plate(g, rx, by, rw, 46, 11);
+      for (const [i, name, n, col] of [[0, 'You', you, C.mustard], [1, race.name, them, C.white]] as const) {
+        const ry = by + 14 + i * 18, bx = rx + rw * 0.42, bw = rw * 0.38;
+        let px = 13; g.font = body(px, 700); while (px > 9 && g.measureText(name).width > rw * 0.36) g.font = body(--px, 700);
+        label(g, name, rx + 12, ry, body(px, 700), col, 'left');
+        g.fillStyle = 'rgba(8,14,34,.45)'; g.fillRect(bx, ry - 4, bw, 8);
+        g.fillStyle = col; g.fillRect(bx, ry - 4, bw * clamp(n / top), 8);
+        label(g, String(n), rx + rw - 12, ry, body(13, 700), col, 'right');
+      }
+    }
     g.restore();
   };
   const introSign = () => {
@@ -160,7 +187,7 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
     const extra = kit.length ? wrap(g, 'Your kit: ' + kit.join(', ') + '.', body(14, 500), tx) : [];
     const h = 84 + lines.length * 25 + (extra.length ? 10 + extra.length * 19 : 0);
     const inT = env.still ? 1 : outBack(phaseT / 0.4);
-    const y = Math.max(76, (view.h / k) * 0.4 - h / 2) + (phase === 'intro' ? (1 - inT) * -60 : 0) - out * 40;
+    const y = Math.max(race ? 128 : 76, (view.h / k) * 0.4 - h / 2) + (phase === 'intro' ? (1 - inT) * -60 : 0) - out * 40;
     g.globalAlpha = phase === 'intro' ? clamp(phaseT / 0.15) : 1 - out;
     plate(g, cx - w / 2, y, w, h, 18);
     label(g, spec.title, cx, y + 42, sign(29), C.white);
@@ -185,7 +212,7 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
     g.restore();
     env.floats.draw(g, view.w, env.still);
     hud();
-    if (ctx.practice) {
+    if (ctx.practice && !race) {
       g.font = body(13, 600);
       const t = 'Practice: no loot', tw = g.measureText(t).width + 20;
       g.fillStyle = 'rgba(12,20,46,.55)'; g.beginPath(); g.roundRect(10, view.h - 34, tw, 24, 12); g.fill();
@@ -209,17 +236,19 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
     if (faults++ < 5) console.error(e);
     for (let i = 0; i < 12; i++) g.restore(); // whatever the broken frame left open
   };
+  // A race runs on the real clock, seen or not: the other one is not waiting.
+  const beat = race ? setInterval(() => { const now = performance.now(); if (dead || questDebug.manual || now - last < 300) return; const dt = (now - last) / 1000; last = now; try { advance(dt); } catch (e) { fault(e); } }, 200) : 0;
   const loop = (now: number) => {
     raf = 0;
     if (dead || paused) return;
-    const dt = clamp((now - last) / 1000, 0, 0.1); last = now;
+    const dt = clamp((now - last) / 1000, 0, race ? 60 : 0.1); if (now > last) last = now;
     // Book the next frame first: a fault in one frame must never strand the player here with their haul.
     raf = requestAnimationFrame(loop);
     if (questDebug.manual) return;
     try { advance(dt * questDebug.speed); } catch (e) { fault(e); }
     if (!dead) try { frame(); } catch (e) { fault(e); }
   };
-  const start = () => { if (!raf && !dead && !paused) { last = performance.now(); raf = requestAnimationFrame(loop); } };
+  const start = () => { if (!raf && !dead && !paused) { if (!race || !last) last = performance.now(); raf = requestAnimationFrame(loop); } };
 
   // ---------- Input ----------
   const ac = new AbortController(), on = { signal: ac.signal } as const;
@@ -247,7 +276,7 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
     if (paused || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault(); place(e);
     if (active < 0) { active = e.pointerId; try { canvas.setPointerCapture(e.pointerId); } catch { /* scripted pointers cannot be captured */ } }
-    if (phase === 'intro' && phaseT > 0.5 && phaseT < READ) phaseT = READ;
+    if (!race && phase === 'intro' && phaseT > 0.5 && phaseT < READ) phaseT = READ;
     ptr.down = e.pointerId === active;
     if (env.playing) game.down?.(ptr.x, ptr.y, ptr.touch);
   }, on);
@@ -277,13 +306,14 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
 
   return {
     setPaused(p) {
+      if (race) { if (p) { release(true); hush(); } return; }
       if (dead || p === paused) return;
       paused = p;
       if (p) { cancelAnimationFrame(raf); raf = 0; release(true); hush(); } else start();
     },
     dispose() {
       if (dead) return;
-      dead = true; cancelAnimationFrame(raf); raf = 0; ac.abort(); ro.disconnect(); hush();
+      dead = true; clearInterval(beat); cancelAnimationFrame(raf); raf = 0; ac.abort(); ro.disconnect(); hush();
       game.dispose?.(); root.remove(); canvas.width = canvas.height = 0;
       questDebug.stages--; if (questDebug.current === dbg) questDebug.current = null;
     },

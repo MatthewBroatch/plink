@@ -37,7 +37,7 @@ class Leaves implements Game {
 
   constructor(private env: Env) {
     const m = env.mastery;
-    this.n = env.low ? 240 : 340;
+    this.n = env.ctx.race ? 300 : env.low ? 240 : 340;
     this.reach = 270 + m;
     this.spread = 0.34 + m * 0.002 + (m >= 5 ? 0.06 : 0);
     this.push = 500 + m;
@@ -73,7 +73,7 @@ class Leaves implements Game {
       }
       bed.flowers.sort((a, c) => a.y - c.y); return bed;
     });
-    if (!this.laid) this.scatter(at); else for (let i = 0; i < this.n; i++) { this.x[i]! *= sx; this.y[i]! *= sy; }
+    if (!this.laid) this.env.seeded('leaves', () => this.scatter(at)); else for (let i = 0; i < this.n; i++) { this.x[i]! *= sx; this.y[i]! *= sy; }
     if (this.laid) for (const f of this.finds) { f.x *= sx; f.y *= sy; }
     this.gw = Math.ceil(nw / this.cell) + 2; this.grid = new Uint16Array(this.gw * (Math.ceil(nh / this.cell) + 2));
     this.gx = this.gx * sx; this.gy = this.gy * sy;
@@ -251,13 +251,14 @@ class Leaves implements Game {
   private weather(dt: number) {
     this.lastCap -= dt;
     if (this.gust > 0) { this.gust -= dt; return; }
-    if (this.gustWarn > 0) { this.gustWarn -= dt; if (this.gustWarn <= 0) { this.gust = this.gustLen = rand(1.5, 2.1); this.env.ctx.sfx.play('whoosh', { pitch: 0.65, volume: 0.8 }); } return; }
+    if (this.gustWarn > 0) { this.gustWarn -= dt; if (this.gustWarn <= 0) { this.gust = this.gustLen = this.env.seeded('gust', () => rand(1.5, 2.1)); this.env.ctx.sfx.play('whoosh', { pitch: 0.65, volume: 0.8 }); } return; }
     if (!this.env.playing) return;
     this.gustIn -= dt;
     if (this.gustIn <= 0) {
-      this.gustIn = rand(9.5, 12.5); this.gustWarn = 1.3;
+      const [wait, lean, turn] = this.env.seeded('wind', () => [rand(9.5, 12.5), rand(-0.5, 0.5), rand(0, TAU)]) as [number, number, number];
+      this.gustIn = wait; this.gustWarn = 1.3;
       // Gusts come over the tarp and push outward, never helpfully inward.
-      const t = this.tarp; this.gustA = Math.atan2(this.H / 2 - t.y, this.W / 2 - t.x) + rand(-0.5, 0.5) + (Math.abs(this.W / 2 - t.x) < 40 ? rand(0, TAU) : 0);
+      const t = this.tarp; this.gustA = Math.atan2(this.H / 2 - t.y, this.W / 2 - t.x) + lean + (Math.abs(this.W / 2 - t.x) < 40 ? turn : 0);
     }
   }
   /** Air speed at a point, for flowers and the cat. */
@@ -467,13 +468,14 @@ class Leaves implements Game {
       const f = (this.t * (on ? 0.75 : 0.35) + i * 0.618) % 1, off = (((i * 0.377) % 1) - 0.5) * D, x = v.w / 2 + c * (f - 0.5) * D * 1.2 - s * off, y = v.h / 2 + s * (f - 0.5) * D * 1.2 + c * off, L = (80 + (i % 4) * 46) * v.u, b = Math.sin(this.t * 3 + i) * 12 * v.u;
       g.strokeStyle = `rgba(255,255,255,${(0.42 * w * Math.sin(f * Math.PI)).toFixed(3)})`; g.lineWidth = (1.6 + (i % 3)) * v.u; g.beginPath(); g.moveTo(x - c * L, y - s * L); g.quadraticCurveTo(x - s * b, y + c * b, x + c * L, y + s * L); g.stroke();
     }
-    if (this.gustWarn > 0) { const px = v.w / 2, py = 100; g.fillStyle = 'rgba(12,20,46,.72)'; rr(g, px - 66, py - 17, 132, 34, 17); g.fill(); label(g, 'Gust', px - 14, py + 0.5, body(16, 700), C.white); g.save(); g.translate(px + 32, py); g.rotate(this.gustA); g.fillStyle = C.mustard; g.beginPath(); g.moveTo(13, 0); g.lineTo(-7, -9); g.lineTo(-3, 0); g.lineTo(-7, 9); g.fill(); g.restore(); }
+    if (this.gustWarn > 0) { const px = v.w / 2, py = this.env.ctx.race ? 154 : 100; g.fillStyle = 'rgba(12,20,46,.72)'; rr(g, px - 66, py - 17, 132, 34, 17); g.fill(); label(g, 'Gust', px - 14, py + 0.5, body(16, 700), C.white); g.save(); g.translate(px + 32, py); g.rotate(this.gustA); g.fillStyle = C.mustard; g.beginPath(); g.moveTo(13, 0); g.lineTo(-7, -9); g.lineTo(-3, 0); g.lineTo(-7, 9); g.fill(); g.restore(); }
   }
 
   hud() {
     const n = this.onTarp + this.onBin;
     return { left: { value: `${Math.round((n / this.n) * 100)}%`, label: 'cleared' }, right: { value: this.finds.length ? `${this.finds.filter((f) => f.state === 2).length}/${this.finds.length}` : 'none', label: 'finds' } };
   }
+  points() { return (this.onTarp + this.onBin * 1.5 - this.wilted * 2 - this.wakes * 15) * 10; }
   result() {
     const n = this.onTarp + this.onBin, share = (this.onTarp + this.onBin * (this.env.mastery >= 20 ? 2 : 1.5)) / this.n, got = this.finds.filter((f) => f.state === 2);
     const score = Math.max(0, curve(share, 0.355, 1.7) - this.wilted * 0.6 - this.wakes * 5);

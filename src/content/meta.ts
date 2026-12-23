@@ -31,9 +31,10 @@ export const SHED: ShedDef[] = [
   { id: 'shelf', name: 'Trophy Shelf', per: 'Each collectible is worth 0.5 points more', max: 6, cost: { glow: 30, chalk: 30 }, growth: 1.7 },
 ];
 
-export interface PerkDef { id: string; name: string; per: string; max: number; cost: number; growth: number }
+export interface PerkDef { /** Only offered once this one is owned. */ after?: string; id: string; name: string; per: string; max: number; cost: number; growth: number }
 export const PERKS: PerkDef[] = [
-  { id: 'quick', name: 'Quick Hands', per: 'Press B to buy the best thing you can afford, without leaving the yard', max: 1, cost: 2, growth: 1 },
+  { id: 'quick', name: 'Quick Hands', per: 'Press B, or the new button, to buy the best thing you can afford without leaving the yard', max: 1, cost: 2, growth: 1 },
+  { id: 'hold', after: 'quick', name: 'Shopping Spree', per: 'Hold down B, or the button for a gun, target or helper, and it keeps buying', max: 1, cost: 4, growth: 1 },
   { id: 'word', name: 'Word of Mouth', per: 'All tin up 35%', max: 12, cost: 3, growth: 3 },
   { id: 'lunch', name: 'Packed Lunch', per: 'Arrive with 5 more kids and gnomes', max: 5, cost: 2, growth: 2 },
   { id: 'errands', name: 'Errand Boy', per: 'Buys the best-value helper for you, once a second', max: 1, cost: 3, growth: 1 },
@@ -49,11 +50,11 @@ export const PERKS: PerkDef[] = [
 
 export interface ZoneDef { id: ZoneId; name: string; blurb: string; ribbons: number; mult: number }
 export const ZONES: ZoneDef[] = [
-  { id: 'backyard', name: 'The Backyard', blurb: 'Where it all began. The fence has seen things.', ribbons: 0, mult: 1 },
-  { id: 'fair', name: 'County Fair', blurb: 'They took your picture off the wall of banned players.', ribbons: 3, mult: 1.2 },
-  { id: 'quarry', name: 'Old Quarry', blurb: 'Excellent echo.', ribbons: 50, mult: 1.5 },
-  { id: 'boardwalk', name: 'The Boardwalk', blurb: 'Salt air. Bigger ducks.', ribbons: 350, mult: 2 },
-  { id: 'moon', name: 'The Moon', blurb: 'One sixth gravity, six times the hang time.', ribbons: 2_800, mult: 3 },
+  { id: 'backyard', name: 'The Backyard', blurb: 'Where it all began. The fence has seen things.', ribbons: 0, mult: 2 },
+  { id: 'fair', name: 'County Fair', blurb: 'They took your picture off the wall of banned players.', ribbons: 3, mult: 4 },
+  { id: 'quarry', name: 'Old Quarry', blurb: 'Excellent echo.', ribbons: 100, mult: 8 },
+  { id: 'boardwalk', name: 'The Boardwalk', blurb: 'Salt air. Bigger ducks.', ribbons: 1_500, mult: 16 },
+  { id: 'moon', name: 'The Moon', blurb: 'One sixth gravity, six times the hang time.', ribbons: 8_000, mult: 32 },
 ];
 
 /**
@@ -73,7 +74,7 @@ export const TUNE = {
   ticketEvery: 480, ticketMax: 3, freshHit: 0.6, freshPerMin: 0.08,
   goldenMin: 420, goldenMax: 780, goldenSeconds: 5.5,
   awayHours: 4, awayRate: 0.5,
-  ribbonAt: 1.7e10, ribbonPow: 0.22, ribbonSoft: 0.55,
+  ribbonAt: 4e10, ribbonPow: 0.22, ribbonSoft: 0.55,
   /** Fewest ribbons a road trip is offered for. */
   ribbonMin: 5,
   /** Golden barrel boosts, and the most its levels can lengthen them. */
@@ -96,7 +97,15 @@ export const TUNE = {
   localEvery: 55, localHits: 12, localSec: 8,
   /** The first round of the day pays a ticket and this many seconds of helpers, with more for each rank. */
   dailySec: 40, dailyRankSec: 20,
-  /** Winning a live race: this much on all tin for this long. Coming second pays seconds of helpers. */
-  champMult: 2, champSec: 360, secondSec: 60,
+  /** Winning a live race: this much on all tin. Quest races have a boost of their own, and the two multiply. Every win adds an hour. Coming second pays seconds of helpers. */
+  champMult: 2, questerMult: 1.5, champSec: 3600, secondSec: 60,
+  /** Beating a boss: seconds of helpers (or hits, if more), and this much on the ribbons of the trip for each win, up to a number of wins. */
+  bossSec: 400, bossHits: 150, bossRibbons: 0.1, bossWins: 5,
+  /** Each boss beaten at least once lifts all tin for good. */
+  bossTrophy: 0.2,
+  /** Seconds before the next one after a win, and after a defeat, when it can also be called back at once. */
+  bossRest: 900, bossSulk: 420,
+  /** A boss that wins takes tin: seconds of helpers, but never more than this share of what is there. Beating it gets it all back. */
+  bossTakesSec: 90, bossTakes: 0.1,
   windfallSec: 15, questSec: 240, drillSec: 12, drillRankSec: 22,
 };

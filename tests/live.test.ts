@@ -4,6 +4,7 @@ import { LIVE_V, RACE_LIMIT, RACE_SECONDS, READY_SECONDS, handle, inviteLink, is
 import { Game } from '../src/core/game';
 import { newState } from '../src/core/state';
 import { TUNE } from '../src/content/meta';
+import { QUEST_V, questOf } from '../src/live/protocol';
 
 function hall() {
   let t = 1000, n = 0; const seats: (Seat & { got: ToClient[]; kicked: boolean })[] = [];
@@ -75,13 +76,24 @@ describe('a race', () => {
 describe('what a race is', () => {
   it('comes from one number, for both', () => { const ids = new Set<string>(); for (let i = 0; i < 300; i++) { const d = raceOf(i * 7919), e = raceOf(i * 7919); expect(d).toEqual(e); expect(d.seconds).toBe(RACE_SECONDS); ids.add(d.id); } expect(ids.size).toBe(6); });
   it('has names for everyone and links that hold together', () => {
-    for (let i = 0; i < 256; i++) expect(handle(i / 256)).not.toContain('undefined'); const r = newRoom(), u = inviteLink('https://x.test/plink/?a=1#vs=old', r); expect(isRoom(r)).toBe(true); expect(u).toBe(`https://x.test/plink/#live=${r}`); expect(roomIn(new URL(u).hash)).toBe(r); expect(roomIn('#live=<b>')).toBe(null); expect(roomIn('#vs=abc')).toBe(null);
+    for (let i = 0; i < 256; i++) expect(handle(i / 256)).not.toContain('undefined'); const r = newRoom(), u = inviteLink('https://x.test/plink/?a=1#vs=old', r, 'drill'), q = inviteLink('https://x.test/plink/', r, 'quest'); expect(isRoom(r)).toBe(true); expect(u).toBe(`https://x.test/plink/#live=${r}`); expect(roomIn(new URL(u).hash)).toEqual({ room: r, kind: 'drill' }); expect(roomIn(new URL(q).hash)).toEqual({ room: r, kind: 'quest' }); expect(roomIn('#live=<b>')).toBe(null); expect(roomIn('#vs=abc')).toBe(null);
   });
   it('costs a ticket and pays a multiplier on all tin', () => {
     const g = new Game({ ...newState(0), targets: { can: 1 } }, () => 0.99); g.s.helpers.kid = 10; g.s.tickets = 1; const base = g.tps(), shot = g.shotValue();
     expect(g.enterRace()).toBe(true); expect(g.s.tickets).toBe(0); expect(g.enterRace()).toBe(false);
     g.finishRace(true); expect(g.tps() / base).toBeCloseTo(TUNE.champMult); expect(g.shotValue() / shot).toBeCloseTo(TUNE.champMult); for (let i = 0; i < 9; i++) g.finishRace(true);
-    expect(g.s.buffs.filter((b) => b.id === 'champ')).toHaveLength(1); expect(g.s.buffs[0]!.left).toBeLessThanOrEqual(TUNE.champSec * 2); expect(g.tps() / base).toBeCloseTo(TUNE.champMult);
+    expect(g.s.buffs.filter((b) => b.id === 'champ')).toHaveLength(1); expect(g.s.buffs[0]!.left).toBe(TUNE.champSec * 10); expect(TUNE.champSec).toBe(3600); expect(g.tps() / base).toBeCloseTo(TUNE.champMult);
     expect(g.finishRace(false).tin).toBeGreaterThan(0); g.finishRace(null); expect(g.s.tickets).toBe(1); expect(g.s.live).toEqual({ races: 12, wins: 10 });
+  });
+  it('races quests for nothing, with a multiplier of their own that sits on top', () => {
+    const g = new Game({ ...newState(0), targets: { can: 1 } }, () => 0.99); g.s.helpers.kid = 10; g.s.tickets = 0; const base = g.tps();
+    g.finishRace(true, true); expect(g.tps() / base).toBeCloseTo(TUNE.questerMult); expect(g.s.buffs.find((b) => b.id === 'quester')!.left).toBe(3600); expect(g.s.liveQuests).toEqual({ races: 1, wins: 1 }); expect(g.s.live).toEqual({ races: 0, wins: 0 });
+    g.finishRace(true); expect(g.tps() / base).toBeCloseTo(TUNE.questerMult * TUNE.champMult); g.finishRace(null, true); expect(g.s.tickets).toBe(0);
+    g.away(1000); expect(g.s.buffs.find((b) => b.id === 'quester')!.left).toBe(3600); /* it waits for the player */
+    g.s.runTin = g.s.lifeTin = 1e14; expect(g.ribbonGain()).toBeGreaterThan(0); g.prestige(); expect(g.s.buffs.map((b) => b.id).sort()).toEqual(['champ', 'quester']);
+  });
+  it('gives both sides the same quest, and never pairs it with a drill', () => {
+    for (let i = 1; i < 60; i++) expect(questOf(i * 7919).id).toBe(questOf(i * 7919).id); expect(new Set(Array.from({ length: 60 }, (_, i) => questOf(i * 7919).id)).size).toBe(4); expect(QUEST_V).not.toBe(LIVE_V);
+    const g = hall(), x = g.join(), y = g.join(), z = g.join(); g.find(x, null, '', QUEST_V); g.find(y); expect(g.last(x).t).toBe('looking'); g.find(z, null, '', QUEST_V); expect(g.last(x).t).toBe('found');
   });
 });

@@ -1,10 +1,14 @@
 import type { DrillDef, DrillId } from '../core/types';
 import { DRILLS } from '../content/drills';
+import { QUEST_DEFS } from '../content/meta';
 import { TWISTS, rng, type Live, type RoundSpec, type TwistId } from '../core/round';
 
 /** What the game and the matchmaking server say to each other. Bump LIVE_V when a race would no longer play the same: only equal versions meet. */
-export const LIVE_V = 1;
-export const RACE_SECONDS = 30, READY_SECONDS = 15;
+/** Side-quest races have versions of their own, so the server never pairs one with a drill. Bump QUEST_V in the same way. */
+export const LIVE_V = 1, QUEST_V = 1001;
+/** Which sort of race someone is looking for. */
+export type RaceKind = 'drill' | 'quest';
+export const RACE_SECONDS = 30, QUEST_RACE_SECONDS = 35, QUEST_RACE_LEVEL = 5, READY_SECONDS = 15;
 /** Countdown, race, the last second and a slow connection. After this nobody is waited for. */
 export const RACE_LIMIT = 3 + RACE_SECONDS + 12;
 
@@ -33,6 +37,9 @@ export function raceOf(seed: number, live: Live | null = null): DrillDef & { rou
   return { ...def, seconds: RACE_SECONDS, thresholds: def.thresholds.map((t) => Math.round((t * RACE_SECONDS * twist.worth) / def.seconds / 100) * 100) as DrillDef['thresholds'], round: { day: 0, seed: seed >>> 0, twist, ghost: null, live } };
 }
 
+/** The side quest of a quest race, from the same one number. Both play it with the same kit, whatever they have earned. */
+export const questOf = (seed: number) => QUEST_DEFS[Math.floor(rng(seed)() * QUEST_DEFS.length)]!;
+
 /** Strangers never see what the other one typed: the server deals out names. */
 const FIRST = ['Brave', 'Rusty', 'Sunny', 'Wobbly', 'Lucky', 'Sleepy', 'Dizzy', 'Jolly', 'Muddy', 'Speedy', 'Cosy', 'Peppery', 'Grumpy', 'Nimble', 'Toasty', 'Bold'];
 const LAST = ['Turnip', 'Badger', 'Pickle', 'Teapot', 'Goose', 'Marrow', 'Wellington', 'Crumpet', 'Hedgehog', 'Radish', 'Bucket', 'Otter', 'Pumpkin', 'Biscuit', 'Magpie', 'Kettle'];
@@ -42,5 +49,5 @@ export const handle = (x: number): string => `${FIRST[Math.floor(x * 16) % 16]} 
 const ABC = 'abcdefghjkmnpqrstuvwxyz23456789';
 export const newRoom = (): string => [...crypto.getRandomValues(new Uint8Array(10))].map((b) => ABC[b % ABC.length]).join('');
 export const isRoom = (x: unknown): x is string => typeof x === 'string' && /^[a-hjkmnp-z2-9]{10}$/.test(x);
-export const inviteLink = (page: string, room: string): string => `${page.replace(/[?#].*$/, '')}#live=${room}`;
-export const roomIn = (hash: string): string | null => { const r = /^#live=(.+)$/.exec(hash)?.[1]; return isRoom(r) ? r : null; };
+export const inviteLink = (page: string, room: string, kind: RaceKind = 'drill'): string => `${page.replace(/[?#].*$/, '')}#${kind === 'quest' ? 'quest' : 'live'}=${room}`;
+export const roomIn = (hash: string): { room: string; kind: RaceKind } | null => { const m = /^#(live|quest)=(.+)$/.exec(hash), r = m?.[2]; return isRoom(r) ? { room: r, kind: m![1] === 'quest' ? 'quest' : 'drill' } : null; };

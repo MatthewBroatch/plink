@@ -96,7 +96,7 @@ describe('balloon, coins and quick-buy', () => {
   it('quick-buy offers the popgun when it is the best buy', () => { const g = make(); g.s.tin = g.rigCost(); expect(g.suggest()).toMatchObject({ kind: 'rig', cost: GUN_COST }); });
   it('big yard levels keep the old total: the same tin buys about the same popgun, all the way up', () => {
     const old = (l: number) => (1 + l) * 2 ** Math.floor(l / 10), spent = (n: number) => GUN_COST * (GUN_GROWTH ** n - 1) / (GUN_GROWTH - 1);
-    for (let n = 1; n <= 20; n++) { const fine = Math.log(1 + spent(n) / 48) / Math.log(1.25), ratio = make().rigValue(n) / old(fine); expect(ratio, `level ${n}`).toBeGreaterThan(0.65); expect(ratio, `level ${n}`).toBeLessThan(1.45); expect(make().rigValue(n) / make().rigValue(n - 1), `level ${n}`).toBeGreaterThan(1.3); }
+    for (let n = 1; n <= 20; n++) { const fine = Math.log(1 + spent(n) / 48) / Math.log(1.25), ratio = 2 * make().rigValue(n) / old(fine); /* halved when the backyard began to pay double */ expect(ratio, `level ${n}`).toBeGreaterThan(0.65); expect(ratio, `level ${n}`).toBeLessThan(1.45); expect(make().rigValue(n) / make().rigValue(n - 1), `level ${n}`).toBeGreaterThan(1.3); }
   });
   it('saves with small levels are converted once, without gaining or losing much', () => {
     const s = JSON.parse(serialize(make().s)); delete s.yard; s.rig = 40; s.targets = { can: 9, plate: 1 };
@@ -141,5 +141,11 @@ describe('the enemies of the road trip stops', () => {
   });
   it('gives an old save a count of its own', () => {
     const old = JSON.parse(serialize(make().s)); delete old.stats.locals; expect(deserialize(JSON.stringify(old), 0).stats.locals).toBe(0);
+  });
+});
+
+describe('shopping spree', () => {
+  it('is offered after Quick Hands, and only holds buttons that cost tin', async () => {
+    const { PERKS } = await import('../src/content/meta'); const p = PERKS.find((x) => x.id === 'hold')!; expect(p.after).toBe('quick'); expect(PERKS.findIndex((x) => x.id === 'hold')).toBeGreaterThan(PERKS.findIndex((x) => x.id === 'quick'));
   });
 });

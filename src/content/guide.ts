@@ -93,5 +93,6 @@ export const TIPS: { id: string; when(g: Game): boolean; text(g: Game): string }
   { id: 'tip-balloon', when: (g) => g.target('balloon') > 0 && g.s.stats.pops < 1, text: () => 'When the balloon drifts in, hold fire on it until it bursts.' },
   { id: 'tip-golden', when: (g) => g.target('golden') > 0 && g.s.stats.golden < 1, text: () => 'A golden barrel is on its way. Do not let it roll past.' },
   { id: 'tip-coins', when: (g) => g.target('coin') > 0 && g.s.stats.coins < 1, text: () => 'Keep hitting the coin. It jumps each time, and every shot costs it time.' },
-  { id: 'tip-quick', when: (g) => g.perk('quick') > 0, text: () => 'Quick Hands: press B to buy the best thing you can afford.' },
+  { id: 'tip-hold', when: (g) => g.perk('hold') > 0, text: (g) => fps(g) ? 'Shopping Spree: hold B and it keeps buying.' : 'Shopping Spree: hold the buy button and it keeps buying.' },
+  { id: 'tip-quick', when: (g) => g.perk('quick') > 0, text: (g) => fps(g) ? 'Quick Hands: press B to buy the best thing you can afford.' : 'Quick Hands: the button by the shop buys the best thing you can afford.' },
 ];

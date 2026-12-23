@@ -48,7 +48,7 @@ class Fireflies implements Game {
   }
   /** One swarm: a shape in the air whose lights come on one after another. */
   private swarm() {
-    const p = clamp(1 - this.env.left / SECONDS), w = this.wave++, finale = this.env.left < 11;
+    const p = clamp(1 - this.env.left / this.env.total), w = this.wave++, finale = this.env.left < 11;
     const hues = this.env.mastery >= 10 || p > 0.5 ? 4 : 3, n = finale ? 7 : Math.round(lerp(3.2, 6.2, p)) + (this.env.mastery >= 12 && w % 2 ? 1 : 0);
     const on = lerp(1.2, 0.78, p), gap = (chance(0.5) ? 0.5 : 0.25) * BEAT, shape = w < 2 ? 0 : irand(0, 4), a = rand(0, TAU), cx = rand(0.32, 0.68), cy = rand(0.34, 0.54), main = irand(0, hues - 1);
     const wide = this.v.w > this.v.h, sx = wide ? 0.22 : 0.33, sy = wide ? 0.24 : 0.17;
@@ -84,10 +84,10 @@ class Fireflies implements Game {
     this.sting = Math.max(0, this.sting - dt); this.call -= dt; if (this.card) { this.card.t += dt; if (this.card.t > 2.2) this.card = null; }
     if (this.tap) { this.tap.t += dt; if (this.tap.t > 0.3) this.tap = null; }
     if (env.playing) {
-      const el = SECONDS - env.left, b = Math.floor(el / BEAT);
+      const el = env.total - env.left, b = Math.floor(el / BEAT);
       if (b !== this.beat) {
         this.beat = b; const every = env.left < 11 ? 3 : el < 14 ? 5 : 4;
-        if (b % every === 0 && env.left > 1.6) this.swarm();
+        if (b % every === 0 && env.left > 1.6) env.seeded('swarm', () => this.swarm());
       }
       if (this.named.length && el > this.named[0]!) { this.named.shift(); this.namedFly(); }
     }
@@ -260,6 +260,8 @@ class Fireflies implements Game {
   }
 
   hud() { return { left: { value: String(this.got), label: 'caught' }, right: { value: this.chain > 1 ? `×${this.chain}` : 'none', label: 'chain' } }; }
+  /** Clicking at nothing costs a share of it, as in the final score. */
+  points() { return this.pts * (0.55 + 0.45 * (this.clicks ? clamp(this.got / this.clicks) : 1)) * 10; }
   result() {
     const r = [...this.reacts].sort((a, b) => a - b), med = r.length ? r[r.length >> 1]! : 0, acc = this.clicks ? clamp((this.got - (this.sweep ? this.got - r.length : 0)) / this.clicks) : 0;
     return {

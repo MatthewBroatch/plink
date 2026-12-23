@@ -57,6 +57,7 @@ function report(rs: Result[], trips: boolean) {
   const faster = rs.flatMap((r) => r.trips.slice(0, -1).filter((q) => q.at <= 36000 && q.rebuild !== null).map((q) => q.rebuild! / (q.at - (r.trips[r.trips.indexOf(q) - 1]?.at ?? 0))));
   console.log(`rebuild takes ${x(median(faster), 2)} of the run that set the rate (median)`);
   console.log(`locations: fair on trip ${x(median(rs.map((r) => r.trips.findIndex((q) => q.zone !== 'backyard') + 1)), 0)} | quarry ${t(mark('open:quarry'))} | boardwalk ${t(mark('open:boardwalk'))} | moon ${t(mark('open:moon'))}`);
+  console.log(`bosses: first due ${t(mark('boss:backyard'))}, first beaten ${t(mark('trophy'))} | on a trip, minutes until due: ${['fair', 'quarry', 'boardwalk', 'moon'].map((z) => `${z} ${x(median(rs.map((r) => (r.marks[`boss:${z}`]! - r.marks[`zone:${z}`]!) / 60)), 0)}`).join(', ')}`);
   console.log(`active / idle earnings from the same state: ${['0.5', '3', '10'].map((h) => `${h} h ${x(median(rs.map((r) => r.ratio[h])))}x`).join(', ')}`);
   const pct = (f: (r: Result) => number) => `${x(100 * median(rs.map(f)), 0)}%`;
   const of = (split: (r: Result) => Result['split'], keys: typeof SOURCES) => keys.map((k) => `${k} ${pct((r) => split(r)[k] / Math.max(1e-9, keys.reduce((a, q) => a + split(r)[q], 0)))}`).join(' | ');

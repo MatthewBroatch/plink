@@ -75,12 +75,26 @@ then each look stays for at least two levels.
 
 ## Live races
 - Thirty seconds against a person, same drill, twist and targets, from one seed (`src/live/protocol.ts`). A ticket is taken at the starting line, never
-  for looking. The winner gets double tin for six minutes (wins add time, to twelve at most), second place gets a little tin, a dead heat or a cut-off race gives the ticket back.
+  for looking. The winner gets double tin for an hour, every further win adds an hour with no limit, and the clock stops while the game is closed. Second place gets a little tin, a dead heat or a cut-off race gives the ticket back.
+- **Quest races** are the same on the side quests: 35 seconds, free, with their own 1.5x that stacks with the drill one. Both sides get the same quest and the same
+  spawns: everything rolled through `env.seeded(kind, …)` in `src/quests/lib/stage.ts`. They queue under their own version number (`QUEST_V`), so the server needed no change.
 - Looking happens in the background: the yard, shop, drills and quests all carry on, and nobody is called while busy. F answers, so the mouse stays put.
 - Strangers see names the server deals out, never typed ones. Typed names only cross between friends with the same invite link.
 - `server/` is a Cloudflare Worker with one Durable Object. Its rules are in `src/live/arcade.ts`, tested without Cloudflare. It keeps nothing: what it knows lives
   on the connection. Scores come from the players, so a cheat can win; the prize only touches their opponent's pride and a save they could edit anyway.
 - It runs at `LIVE_URL` (`src/live/client.ts`); empty switches live races off. To update it: `npx wrangler login`, then `npm run deploy` in `server/`, before the game when `LIVE_V` changes. Local: `npm run dev` in `server/`, then the game's own dev server. Bump `LIVE_V` when a race would play differently.
+
+## Bosses
+- One to a stop (`src/content/bosses.ts`), turning up by itself once enough tin has been made there, and only while the player is aiming. Three stages, one for each
+  skill: shoot down what it throws (speed), hit the bullseyes (precision), hold fire on whoever is driving (tracking). Rules in `src/range/boss.ts`, looks in `src/range/bossart.ts`.
+- **They can win.** Five hearts, one lost to everything that gets through, and a clock. A boss that wins takes up to a tenth of the tin (at most 90 seconds of helper
+  income) and keeps it until it is beaten. A rematch is offered at once. Walking off costs nothing.
+- Winning pays tin, 10% more ribbons this trip (five times at most) and, the first time for each boss, 20% on all tin for good.
+- Every win on a trip and every further stop makes the next one harder (`terms(level)`, level 0 to 5). A steady beginner should win the first.
+
+## Address
+- The game is moving to `HOST` in `src/site.ts`, an address with nobody's name in it. Browsers keep saves by address, so `forward/index.html` goes up at the old one:
+  it sends players on with their save after the # (`#move=`), which no server sees. A save only moves in where hardly anything has been played.
 
 ## Play counts
 - `src/counts.ts` sends one tiny request per step to GoatCounter: opened, minutes played, first helper, drill, side quest and trip, daily

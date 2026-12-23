@@ -1,4 +1,5 @@
 import type { GameState } from './core/types';
+import { atHome } from './site';
 
 /**
  * Anonymous play counts: how many people open the game, stay, and reach each part of it. One tiny request per step, to
@@ -7,13 +8,12 @@ import type { GameState } from './core/types';
  */
 /** The GoatCounter site code (CODE.goatcounter.com). Empty: nothing is ever sent, and the switch is hidden. */
 export const COUNT_SITE: string = 'plink-game';
-const HOME = 'matthewbroatch.github.io';
 
 /** Steps passed between two looks at the save. Each can only ever be passed once per save, so nothing has to be remembered. */
-export interface Mark { seen: number; helpers: boolean; drills: boolean; quests: boolean; trips: number; days: number; wins: number; races: number; raceWins: number }
+export interface Mark { seen: number; helpers: boolean; drills: boolean; quests: boolean; trips: number; days: number; wins: number; races: number; raceWins: number; questRaces: number; bosses: number }
 export const mark = (s: GameState): Mark => ({
   seen: s.stats.seenSec, helpers: s.prestiges > 0 || Object.values(s.helpers).some((n) => n > 0), drills: Object.keys(s.drills).length > 0,
-  quests: Object.values(s.quests).some((q) => q.plays > 0), trips: s.prestiges, days: s.daily.days, wins: s.daily.wins, races: s.live.races, raceWins: s.live.wins,
+  quests: Object.values(s.quests).some((q) => q.plays > 0), trips: s.prestiges, days: s.daily.days, wins: s.daily.wins, races: s.live.races, raceWins: s.live.wins, questRaces: s.liveQuests.races, bosses: Object.values(s.boss.beaten).reduce((a, n) => a + n, 0),
 });
 const STAYS = [[60, 'stayed-01-min'], [300, 'stayed-05-min'], [900, 'stayed-15-min'], [3600, 'stayed-60-min']] as const;
 export function passed(a: Mark, b: Mark): string[] {
@@ -26,13 +26,15 @@ export function passed(a: Mark, b: Mark): string[] {
   if (b.wins > a.wins) out.push('challenge-won');
   if (b.races > a.races) out.push('live-race');
   if (b.raceWins > a.raceWins) out.push('live-race-won');
+  if (b.questRaces > a.questRaces) out.push('live-quest-race');
+  if (!a.bosses && b.bosses) out.push('first-boss-beaten');
   return out;
 }
 export const countUrl = (site: string, path: string, event: boolean, from = ''): string =>
   `https://${site}.goatcounter.com/count?${new URLSearchParams({ p: path, t: path, ...(event ? { e: 'true' } : {}), ...(from ? { r: from } : {}), rnd: Math.random().toString(36).slice(2, 7) })}`;
 
 type Nav = Navigator & { globalPrivacyControl?: boolean };
-export const countable = (): boolean => COUNT_SITE !== '' && location.hostname === HOME && !navigator.webdriver;
+export const countable = (): boolean => COUNT_SITE !== '' && atHome(location.hostname) && !navigator.webdriver;
 export const refused = (): boolean => (navigator as Nav).globalPrivacyControl === true || navigator.doNotTrack === '1';
 
 export function createCounts(state: () => GameState) {

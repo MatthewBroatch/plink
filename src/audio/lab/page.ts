@@ -17,7 +17,7 @@ const sfx = createSfx(() => settings.master), nothing = (): void => {};
 const pay = { tin: 1, crit: false, text: '+1' };
 const api: RangeApi = {
   settings: () => settings, zone: () => 'backyard', helpers: () => ({}), flow: () => 0, sfx, hit: () => pay, miss: nothing, track: () => null, golden: () => ({ title: '', text: '' }), balloon: () => ({ title: '', text: '' }), beaten: () => ({ title: '', text: '' }),
-  yard: () => plan, gunLook: () => 1, teachBalloon: () => false, drillFinished: nothing, drillAborted: nothing, pointerLockChanged: nothing,
+  yard: () => plan, gunLook: () => 1, teachBalloon: () => false, bossOver: () => ({ title: '', text: '' }), drillFinished: nothing, drillAborted: nothing, pointerLockChanged: nothing,
 };
 const $ = (id: string): HTMLElement => document.getElementById(id)!, range = new Range($('stage'), api);
 

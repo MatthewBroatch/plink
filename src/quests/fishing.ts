@@ -63,7 +63,7 @@ class Fishing implements Game {
       this.pads.push({ x: side ? rand(0.8, 0.97) : rand(0.03, 0.2), v: rand(0.12, 0.8), r: rand(26, 46), rot: rand(0, TAU), flower: i < 3, bob: rand(0, TAU) });
     }
     this.pads.sort((a, b) => a.v - b.v);
-    for (let i = 0; i < this.want(); i++) this.spawn(true);
+    for (let i = 0; i < this.want(); i++) this.env.seeded('fish', () => this.spawn(true));
   }
 
   // ---------- Projection ----------
@@ -76,7 +76,7 @@ class Fishing implements Game {
     return { x: w * 0.5 + this.rodX * w * 0.16 + 70 * u, y: h * 0.66 + this.rodBend * 46 * u };
   }
 
-  private want() { return (this.v ? (this.v.w < 560 ? 5 : 7) : 6) + (this.env.mastery >= 12 ? 1 : 0); }
+  private want() { return this.env.ctx.race ? 7 : (this.v ? (this.v.w < 560 ? 5 : 7) : 6) + (this.env.mastery >= 12 ? 1 : 0); }
   private choose(): Species {
     const m = this.env.mastery;
     const pool = SPECIES.filter((s) => canDrop(s.id, m));
@@ -121,7 +121,7 @@ class Fishing implements Game {
     for (const f of this.fish) if (f !== this.hook) this.swim(f, dt);
     this.fish = this.fish.filter((f) => !f.gone);
     this.spawnIn -= dt;
-    if (this.fish.length < this.want() && this.spawnIn <= 0) { this.spawn(); this.spawnIn = 0.7; }
+    if (this.fish.length < this.want() && this.spawnIn <= 0) { this.env.seeded('fish', () => this.spawn()); this.spawnIn = 0.7; }
 
 
     const aimX = clamp(env.ptr.x / this.v.w), fightX = this.hook ? this.hook.x : aimX;
@@ -605,6 +605,7 @@ class Fishing implements Game {
     const best = this.catches.reduce((a, c) => Math.max(a, c.kg), 0);
     return { left: { value: String(this.catches.length), label: 'caught' }, right: { value: best ? `${best.toFixed(1)} kg` : 'none', label: 'biggest' } };
   }
+  points() { return this.pts * 10; }
   result() {
     const n = this.catches.length, kg = this.catches.reduce((a, c) => a + c.kg, 0), best = this.catches.reduce((a, c) => (c.kg > a.kg ? c : a), { id: '', kg: 0 });
     // The biggest fish adds a little on top, whatever the count.

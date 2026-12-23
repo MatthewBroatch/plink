@@ -9,6 +9,7 @@ import { Range } from './range';
 import type { Star } from './show';
 import { GUN_LOOKS } from '../content/gun';
 import { TARGETS } from '../content/targets';
+import { BOSSES } from '../content/bosses';
 import { LOCAL, LOCALS } from '../content/locals';
 
 const settings: Settings = { master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 }, reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false, counts: false };
@@ -19,7 +20,7 @@ let zone: ZoneId = 'backyard', flow = 0.4, tacc = 0, teach = true, look = 0;
 const NEW: YardPlan = { cans: 4, plates: 0, balloonEvery: 0, coinTier: 0, coinEvery: 6.5, coinSeconds: 5, coinShot: 0.35, local: null, localEvery: 1e9 }, OLD: YardPlan = { ...NEW, plates: 2, balloonEvery: 25 }, FULL: YardPlan = { ...NEW, cans: 8, plates: 6, balloonEvery: 8.75, coinTier: 3, coinEvery: 3.25 };
 const plan: YardPlan = { ...OLD }, kinds: Record<string, number> = {};
 const count = { hit: 0, miss: 0, track: 0, golden: 0, balloon: 0, beaten: 0, coin: [0, 0, 0, 0], abort: 0, lock: '' };
-const results: DrillResult[] = [];
+const results: DrillResult[] = [], fights: (boolean | null)[] = [];
 const host = document.getElementById('host')!, bar = document.getElementById('bar')!, log = document.createElement('div'); log.id = 'log';
 let ac: AudioContext | null = null;
 const beep = (f: number, v: number): void => { if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.setValueAtTime(v * 0.1, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.12); o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.13); };
@@ -30,7 +31,7 @@ const api: RangeApi = {
   hit: (r) => { const n = r.target ?? 'none'; kinds[n] = (kinds[n] ?? 0) + 1; if (r.coin) { count.coin[r.coin]!++; const w = pay([0, 6, 12, 25][r.coin]!); count.hit++; return w; } count.hit++; flow = Math.min(1, flow + 0.02); return pay(1 + r.quality); }, miss: () => { count.miss++; },
   track: (dt, on) => { if (!on) return null; count.track += dt; tacc += dt; if (tacc < 0.2) return null; tacc -= 0.2; return pay(0.4); },
   golden: () => { count.golden++; return { title: 'Tin Rush', text: '5x tin for 30 seconds' }; },
-  balloon: () => { count.balloon++; teach = false; flow = 1; return { title: '+128K', text: 'Tailwind: 2x tin for 12 seconds' }; }, beaten: () => { count.beaten++; return { title: '+42.0K', text: LOCAL[zone]!.beaten }; }, yard: () => plan, gunLook: () => look, teachBalloon: () => teach,
+  balloon: () => { count.balloon++; teach = false; flow = 1; return { title: '+128K', text: 'Tailwind: 2x tin for 12 seconds' }; }, beaten: () => { count.beaten++; return { title: '+42.0K', text: LOCAL[zone]!.beaten }; }, bossOver: (won) => { fights.push(won); say(`boss ${won}`); return { title: won ? '+42.0M' : 'The boss wins', text: won ? 'And your 2.10M back' : 'It made off with 2.10M tin. Beat it to get it back' }; }, yard: () => plan, gunLook: () => look, teachBalloon: () => teach,
   drillFinished: (r) => { results.push(r); say(JSON.stringify(r)); }, drillAborted: () => { count.abort++; say('aborted'); }, pointerLockChanged: (l) => { count.lock += l ? '1' : '0'; },
 };
 const say = (s: string): void => { log.textContent = s; };
@@ -42,8 +43,8 @@ const setZone = (z: ZoneId): void => { zone = z; range.setZone(z); };
 const free = (): any => (range as any).mode;
 const arrive = (): void => { const v = free().visitor; if (v && !v.t) v.arrive(); };
 const coin = (t: 1 | 2 | 3): any => free().mint?.start(t) ?? null;
-let dones = 0;
-const show = (id: Star): void => { const t = [...TARGETS, ...LOCALS].find((x) => x.id === id)!; range.introduce(id, t.title, t.line, () => { dones++; }); };
+let dones = 0, lvl = 0;
+const show = (id: Star): void => { const t = [...TARGETS, ...LOCALS, ...BOSSES].find((x) => x.id === id)!; range.introduce(id, t.title, t.line, () => { dones++; }); };
 const set = (p: Partial<Settings>): void => { Object.assign(settings, p); range.applySettings(); };
 group('Drill', DRILLS.map((d) => [d.name, () => range.startDrill(d)]));
 group('Zone', (['backyard', 'fair', 'quarry', 'boardwalk', 'moon'] as const).map((z) => [z, () => setZone(z)]));
@@ -51,7 +52,8 @@ group('Coins', ([0, 1, 2, 3] as const).map((n) => [String(n), () => { plan.coinT
 group('Yard', [['new', () => { Object.assign(plan, NEW); }], ['bullseyes', () => { plan.plates = 2; }], ['balloons', () => { plan.balloonEvery = 25; }], ['full', () => { Object.assign(plan, FULL); }]]);
 group('Gun', GUN_LOOKS.map((g, i) => [g.name, () => { look = i; }]));
 group('Now', [['balloon', () => arrive()], ['copper', () => coin(1)], ['silver', () => coin(2)], ['gold', () => coin(3)], ['teach', () => { teach = !teach; }], ['enemy', () => { plan.local = LOCAL[zone]?.id ?? null; if (plan.local) { range.step(0); free().local.arrive(plan.local); } }], ['grab', () => range.captureMouse(true)], ['let go', () => range.captureMouse(false)]]);
-group('Entrance', [...TARGETS, ...LOCALS].map((t) => [t.name, () => show(t.id as Star)]));
+group('Boss', BOSSES.map((b, i) => [b.name, () => { setZone(b.zone); range.startBoss(b, lvl); }])); group('Boss level', [0, 2, 5].map((n) => [String(n), () => { lvl = n; }]));
+group('Entrance', [...TARGETS, ...LOCALS, ...BOSSES].map((t) => [t.name, () => show(t.id as Star)]));
 group('Helpers', [0, 1, 3, 12, 50].map((n) => [String(n), () => setHelpers(n)]));
 group('Set', [['cursor', () => set({ aimMode: 'cursor' })], ['fps', () => set({ aimMode: 'fps' })], ['high', () => set({ quality: 'high' })], ['low', () => set({ quality: 'low' })], ['calm', () => set({ reducedMotion: !settings.reducedMotion })], ['golden', () => range.spawnGolden(8)], ['pause', () => range.setPaused(true)], ['resume', () => range.setPaused(false)]]);
 bar.append(log);
@@ -250,5 +252,18 @@ const clicks = (): Record<string, string> => {
 /** Drive frames by timer when the pane throttles animation frames. */
 let ticker = 0;
 const drive = (on: boolean): void => { clearInterval(ticker); ticker = 0; range.setPaused(false); if (on) { cancelAnimationFrame((range as unknown as { raf: number }).raf); let last = performance.now(); ticker = window.setInterval(() => { const n = performance.now(), d = (n - last) / 1000; last = n; range.step(Math.min(0.1, d)); if (bot) play(); }, 8); } };
-Object.assign(window, { dev: { propShots, show, chases, dones: () => dones, failed, gunStats, coinSight, coinClicks, balloonTest, arrive, coin, setTier: (n: 0 | 1 | 2 | 3) => { plan.coinTier = n; }, plan, NEW, OLD, FULL, kinds, setLook: (i: number) => { look = i; }, setTeach: (b: boolean) => { teach = b; }, bench, silhouette, clicks, drive, range, api, settings, count, results, send, set, setZone, setHelpers, drills: DRILLS, AIMERS, host,
+/** Fights a whole boss through real clicks. `react` is the seconds between shots, `off` how far they stray in radii, `soak` the share of the time the hose is on the driver. */
+const fight = (i: number, level: number, react = 0.75, off = 0.75, soak = 0.7): Record<string, unknown> => {
+  const b = BOSSES[i]!; if (zone !== b.zone) setZone(b.zone); fights.length = 0; range.startBoss(b, level); let next = 0, t = 0, down = false, hearts = 5, left = 0; const stages: number[] = [], h0 = count.hit;
+  while (!fights.length && t < 130) {
+    range.step(1 / 60); t += 1 / 60; const f = range.inBoss; if (!f) break; hearts = f.hearts; left = f.left; if (stages.length <= f.stage && f.phase === 'run') stages.push(+t.toFixed(1));
+    const live = range.probe().filter((p) => p.born && !p.down), core = live.find((p) => p.kind === 'core'), foes = live.filter((p) => p.kind === 'foe').sort((p, q) => q.r - p.r);
+    if (core) { const on = Math.sin(t * 5) * 0.5 + 0.5 < soak, aim = foes[0] && foes[0].r > core.r * 1.4 ? foes[0] : core, x = aim.x + (on ? 0 : aim.r * 2.2); send('pointermove', x, aim.y); if (!down) { send('pointerdown', x, aim.y); down = true; } continue; }
+    if (down) { send('pointerup', 0, 0); down = false; }
+    if ((next -= 1 / 60) > 0 || !foes[0]) continue;
+    next = react * (0.7 + Math.random() * 0.6); const a = Math.random() * 6.3, d = foes[0].r * off * Math.random() * 1.6, x = foes[0].x + Math.cos(a) * d, y = foes[0].y + Math.sin(a) * d; send('pointermove', x, y); send('pointerdown', x, y); send('pointerup', x, y);
+  }
+  if (down) send('pointerup', 0, 0); return { boss: b.id, level, won: fights[0], hearts, left: +left.toFixed(1), stages, t: +t.toFixed(1), hits: count.hit - h0 };
+};
+Object.assign(window, { dev: { fight, fights, propShots, show, chases, dones: () => dones, failed, gunStats, coinSight, coinClicks, balloonTest, arrive, coin, setTier: (n: 0 | 1 | 2 | 3) => { plan.coinTier = n; }, plan, NEW, OLD, FULL, kinds, setLook: (i: number) => { look = i; }, setTeach: (b: boolean) => { teach = b; }, bench, silhouette, clicks, drive, range, api, settings, count, results, send, set, setZone, setHelpers, drills: DRILLS, AIMERS, host,
   bot: (n: number | null) => { cancelAnimationFrame(bot); bot = 0; target = null; if (n !== null) { aimer = AIMERS[n]!; bot = requestAnimationFrame(play); } } } });

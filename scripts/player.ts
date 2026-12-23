@@ -37,11 +37,13 @@ export interface Profile {
   balloon: [go: number, onTarget: number];
   /** Chance they go for a coin at all, and the chance one click lands: copper, silver, gold. */
   coin: [go: number, copper: number, silver: number, gold: number];
+  /** Chance to beat a trip's first boss. Each one after it is harder. */
+  boss: number;
 }
 export const PROFILES: Profile[] = [
-  { name: 'idler', active: 0.06, hps: 1.0, quality: 0.5, shop: 150, drillEvery: 900, questDelay: 600, golden: 0.15, aim: [0.3, 1.2], miss: 0.2, quest: [35, 50], balloon: [0.5, 0.55], coin: [0.45, 0.6, 0.45, 0.3] },
-  { name: 'casual', active: 0.35, hps: 1.3, quality: 0.6, shop: 30, drillEvery: 240, questDelay: 90, golden: 0.55, aim: [0.6, 2.3], miss: 0.15, quest: [45, 68], balloon: [0.85, 0.7], coin: [0.8, 0.75, 0.6, 0.45] },
-  { name: 'sharp', active: 0.75, hps: 2.0, quality: 0.8, shop: 15, drillEvery: 140, questDelay: 30, golden: 0.9, aim: [2.0, 3.5], miss: 0.05, quest: [70, 90], balloon: [0.95, 0.9], coin: [0.95, 0.92, 0.85, 0.72] },
+  { name: 'idler', active: 0.06, hps: 1.0, quality: 0.5, shop: 150, drillEvery: 900, questDelay: 600, golden: 0.15, aim: [0.3, 1.2], miss: 0.2, quest: [35, 50], balloon: [0.5, 0.55], coin: [0.45, 0.6, 0.45, 0.3], boss: 0.4 },
+  { name: 'casual', active: 0.35, hps: 1.3, quality: 0.6, shop: 30, drillEvery: 240, questDelay: 90, golden: 0.55, aim: [0.6, 2.3], miss: 0.15, quest: [45, 68], balloon: [0.85, 0.7], coin: [0.8, 0.75, 0.6, 0.45], boss: 0.7 },
+  { name: 'sharp', active: 0.75, hps: 2.0, quality: 0.8, shop: 15, drillEvery: 140, questDelay: 30, golden: 0.9, aim: [2.0, 3.5], miss: 0.05, quest: [70, 90], balloon: [0.95, 0.9], coin: [0.95, 0.92, 0.85, 0.72], boss: 0.97 },
 ];
 
 export function rngFrom(seed: number) {
@@ -79,8 +81,8 @@ const SCORES: Record<DrillId, number[]> = {
 };
 
 /** Where tin comes from. `flow` is what Flow adds to the helpers. The yard targets carry what their buffs add. */
-export type Source = 'helpers' | 'flow' | 'cans' | 'plates' | 'balloons' | 'golden' | 'coins' | 'locals' | 'drills' | 'quests' | 'todos';
-export const SOURCES: Source[] = ['helpers', 'flow', 'cans', 'plates', 'balloons', 'golden', 'coins', 'locals', 'drills', 'quests', 'todos'];
+export type Source = 'helpers' | 'flow' | 'cans' | 'plates' | 'balloons' | 'golden' | 'coins' | 'locals' | 'bosses' | 'drills' | 'quests' | 'todos';
+export const SOURCES: Source[] = ['helpers', 'flow', 'cans', 'plates', 'balloons', 'golden', 'coins', 'locals', 'bosses', 'drills', 'quests', 'todos'];
 export const YARD_SOURCES: Source[] = ['cans', 'plates', 'balloons', 'golden', 'coins', 'locals'];
 /** What tin is spent on in the shop and the yard. */
 export type Spend = 'helpers' | 'popgun' | 'upgrades' | TargetId;
@@ -144,7 +146,7 @@ export class Player {
   private acc = 0;
   private cycle = 0; private cycleOn = 0; private cycleLen = 120;
   private shopAt = 3; private drillAt = 100; private questAt = 0; private goldenAt = -1;
-  private busy = 0; private busyShooting = false; private questing: QuestId | null = null;
+  private busy = 0; private busyShooting = false; private questing: QuestId | null = null; private fighting = false;
   private drillPlays = 0; private kind = 0;
   private localIn = 4; private balloonIn = YARD.balloonFirst; private balloonLeft = 0; private balloonMine = false; private held = 0;
   private coinIn = YARD.coinFirst; private coins: { tier: 1 | 2 | 3; left: number; mine: boolean }[] = [];
@@ -286,11 +288,16 @@ export class Player {
       this.busy--;
       if (this.busyShooting) this.shoot(p.hps * 1.1, false);
       if (this.busy === 0 && this.questing) this.endQuest();
+      if (this.busy === 0 && this.fighting) {
+        this.fighting = false; const from = s.lifeTin;
+        g.bossOver(this.rng() < p.boss * 0.92 ** g.bossLevel()); this.hooks.earn('bosses', s.lifeTin - from);
+      }
       if (this.goldenAt >= 0 && this.t >= this.goldenAt) { this.goldenAt = -1; s.goldenIn = 8; }
       return;
     }
     this.yard();
     if (this.shopping > 0) this.shopping--;
+    else if (this.shooting() && !g.nextTarget() && g.nextBoss() && p.active > 0) { this.fighting = true; this.busy = 45; this.busyShooting = false; }
     else if (this.shooting() && !this.entrance()) {
       if (this.balloonLeft > 0 && this.balloonMine) this.holdBalloon(); else if (g.yard().cans) this.shoot(p.hps, true);
     }
@@ -605,6 +612,8 @@ export function simulate(p: Profile, hours: number, seed: number, splitHours = 1
     if (s.rig) mark('popgun');
     GUN_LOOKS.forEach((l, i) => { if (s.rig >= l.at) mark(`gun:${i}`); });
     if (s.stats.pops) mark('pop');
+    if (g.bossDue()) mark(`boss:${s.zone}`);
+    if (g.trophies()) mark('trophy');
     if (s.stats.golden) mark('barrelShot');
     if (s.stats.coins) mark('coinShot');
     if (Object.keys(s.drills).length) mark('drilled');

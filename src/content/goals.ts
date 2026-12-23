@@ -1,3 +1,4 @@
+import { BOSSES } from './bosses';
 import { LOCALS } from './locals';
 import type { Game } from '../core/game';
 import { HELPERS } from './helpers';
@@ -35,9 +36,10 @@ export const TODOS: Todo[] = [
   { text: 'Reach 12 rank points', ...rank(12), tickets: 2 },
   { text: 'Hire 35 grandmas', ...own('grandma', 35), tin: 2.5e9 },
   { text: 'Find 12 different collectibles', done: (g) => g.collected() >= 12, at: (g) => [g.collected(), 12], tin: 2.5e9 },
+  { text: 'Beat the boss of the backyard', ready: (g) => g.bossDue() || g.trophies() > 0 || g.s.prestiges > 0, done: (g) => g.trophies() > 0 || g.s.prestiges > 0, tickets: 2 },
   { text: 'Take your first road trip', ready: (g) => g.ribbonGain() > 0, done: (g) => g.s.prestiges >= 1, tickets: 2 },
   { text: 'Buy a perk with your ribbons', done: (g) => Object.keys(g.s.perks).length > 0, tickets: 1 },
-  { text: 'Take the show to the Old Quarry', done: (g) => g.s.ribbonsEver >= 40 && g.s.zone === 'quarry', tickets: 2 },
+  { text: 'Take the show to the Old Quarry', done: (g) => g.s.zone === 'quarry', tickets: 2 },
   { text: 'Launch a backyard satellite', ...own('satellite', 1), tickets: 2 },
   { text: 'Plink on the Moon', done: (g) => g.s.zone === 'moon', tickets: 3 },
   { text: 'Win Gold in any drill', done: (g) => Object.values(g.s.drills).some((d) => d!.rank >= 4), tickets: 3 },
@@ -64,6 +66,12 @@ export const ACHIEVEMENTS: Achievement[] = [
     .map(([k, t]) => n(`daily${k}`, t, `Play today’s round on ${k} ${k === 1 ? 'day' : 'different days'}`, (g) => g.s.daily.days >= k)),
   ...([[1, 'Fair and Square'], [10, 'Do You Practise?'], [50, 'Local Legend']] as const)
     .map(([k, t]) => n(`live${k}`, t, `Win ${k} live ${k === 1 ? 'race' : 'races'}`, (g) => g.s.live.wins >= k)),
+  ...([[1, 'Jack of All Trades'], [10, 'Good at Everything'], [50, 'Insufferable']] as const)
+    .map(([k, t]) => n(`liveq${k}`, t, `Win ${k} live quest ${k === 1 ? 'race' : 'races'}`, (g) => g.s.liveQuests.wins >= k)),
+  ...BOSSES.map((b) => n(`boss-${b.id}`, b.award, `Beat ${b.title.replace(/^The/, 'the')}`, (g) => !!g.s.boss.beaten[b.id])),
+  ...([[10, 'Head Hunter'], [50, 'Final Boss']] as const)
+    .map(([k, t]) => n(`bosses${k}`, t, `Beat ${k} bosses`, (g) => Object.values(g.s.boss.beaten).reduce((a, x) => a + x, 0) >= k)),
+  n('boss-run', 'Clean Sweep', 'Beat five bosses on one road trip', (g) => g.s.boss.run >= 5),
   n('rival', 'No Hard Feelings', 'Beat a friend’s challenge', (g) => g.s.daily.wins >= 1),
   ...([[25, 'Finders Keepers'], [500, 'Coin Collector'], [3000, 'Mint Condition']] as const)
     .map(([k, t]) => n(`coins${k}`, t, `Hit coins ${k.toLocaleString('en')} times`, (g) => g.s.stats.coins >= k)),

@@ -1,5 +1,6 @@
 import { Sight } from './sight';
 import * as THREE from 'three';
+import type { BossDef } from '../content/bosses';
 import type { DrillDef, DrillResult, GoldenReward, RangeApi, RangeHandle, ZoneId } from '../core/types';
 import { BOOTH_Z, boothGeometry } from './booth';
 import { Fx } from './fx';
@@ -7,12 +8,13 @@ import { COIN_COLORS, PAL, canMaterials, toyMaterial } from './geo';
 import { Gun } from './gun';
 import { Hud, type FloatStyle } from './hud';
 import { Drill, FreePlay, type Mode, type Stage } from './modes';
+import { BossFight } from './boss';
 import { Escape } from './escape';
 import { PICKETS, Props, type Bits } from './props';
 import { Syrup } from './syrup';
 import type { Region } from './scoring';
 import { Show } from './show';
-import { Targets, type Hit, type Target } from './targets';
+import { Targets, soaks, type Hit, type Target } from './targets';
 import { buildZone, perches, type Perch, type Zone } from './world';
 import { Yard } from './yard';
 
@@ -22,15 +24,17 @@ const YAW = 48 * DEG, PITCH_UP = 34 * DEG, PITCH_DOWN = -24 * DEG;
 const SCALE = [0, 2, 4, 7, 9];
 const climb = (n: number): number => { const k = n <= 10 ? n : 8 + (n % 3); return 2 ** ((12 * Math.floor(k / 5) + SCALE[k % 5]!) / 12); };
 
-const MOVING: ReadonlySet<string> = new Set(['duck', 'balloon', 'golden', 'coin', 'local']);
+const MOVING: ReadonlySet<string> = new Set(['duck', 'balloon', 'golden', 'coin', 'local', 'foe', 'core']);
 export class Range implements RangeHandle, Stage {
   readonly hud: Hud; readonly targets: Targets;
   private renderer: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
   private sun = new THREE.DirectionalLight(0xffffff, 3); private hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.5); private fill = new THREE.DirectionalLight(0xffffff, 0.35);
-  private wind = { value: 0 }; private toy = toyMaterial(this.wind); private labels = canMaterials(); private gold = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x8a5600 });
+  private wind = { value: 0 }; readonly toy = toyMaterial(this.wind); private labels = canMaterials(); private gold = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x8a5600 });
   readonly fx: Fx; private gun: Gun; readonly known: Stage['known']; private yard: Yard; private zone!: Zone; private booth: THREE.Mesh | null = null; private boothUp = 0;
   private show: { s: Show; done: () => void; t0: number } | null = null;
-  private mode!: Mode; private drill: Drill | null = null;
+  private mode!: Mode; private drill: Drill | null = null; private fight: BossFight | null = null; private tremor = 0;
+  /** A drill or a boss: nothing else happens until it is over. */
+  private get act(): Drill | BossFight | null { return this.drill ?? this.fight; }
   private canvas = document.createElement('canvas'); private ro: ResizeObserver;
   private w = 1; private h = 1; private half10 = 6; private focal = 800; private ratio = 1; private slow = 0; private frames = 0;
   private raf = 0; private last = 0; private time = 0; private paused = false; private dead = false; private stopFx = 0; private flowFov = 0; private quietAt = 0;
@@ -83,9 +87,22 @@ export class Range implements RangeHandle, Stage {
     }
     if (this.fps && !this.locked) this.askLock();
   }
-  abortDrill(): void { if (!this.drill) return; this.free(); this.api.drillAborted(); }
+  startBoss(def: BossDef, level: number): void {
+    this.endShow(); this.leave(); this.escape.stop(); this.syrup.clear(); this.yard.focus(true);
+    this.fight = new BossFight(this, def, level); this.mode = this.fight;
+    if (this.fps && !this.locked) this.askLock();
+  }
+  fought(won: boolean, at: THREE.Vector3): void {
+    this.free(); const r = this.api.bossOver(won);
+    if (!won) { this.hud.notice(`${r.title}. ${r.text}.`, 7); return; }
+    this.hud.hush(); this.hud.float(at, r.title, 'gold', 3.2, -30); this.hud.float(at, r.text, 'sub', 3.2, 8);
+  }
+  enter(o: THREE.Object3D, on: boolean): void { if (on) this.scene.add(o); else this.scene.remove(o); }
+  quake(k: number): void { if (!this.calm()) this.tremor = Math.max(this.tremor, k); }
+  jolt(sec: number): void { if (!this.calm()) this.stopFx = sec; }
+  abortDrill(): void { if (this.fight) { this.free(); this.api.bossOver(null); return; } if (!this.drill) return; this.free(); this.api.drillAborted(); }
   spawnGolden(seconds: number): void {
-    if (this.drill || this.golden) return;
+    if (this.act || this.golden) return;
     this.golden = { t: null, at: 0, dur: Math.max(2, seconds), dir: Math.random() < 0.5 ? 1 : -1, hop: 0 };
     this.api.sfx.play('golden', { volume: 0.35, pitch: 1.4 });
   }
@@ -118,7 +135,7 @@ export class Range implements RangeHandle, Stage {
   }
   introduce(...[star, title, line, done]: Parameters<RangeHandle['introduce']>): void {
     this.endShow();
-    if (this.paused || this.dead || this.drill) { done(); return; }
+    if (this.paused || this.dead || this.act) { done(); return; }
     this.letGo();
     this.show = { done, t0: performance.now(), s: new Show({ renderer: this.renderer, yard: this.scene, view: this.cam, toy: this.toy, gold: this.gold, root: this.hud.root, sfx: this.api.sfx, calm: this.calm(), star, title, line }) };
   }
@@ -158,6 +175,7 @@ export class Range implements RangeHandle, Stage {
   // ---------- Modes ----------
   private leave(): void {
     this.letGo(); this.mode.end(); this.drill = null; this.streak = 0;
+    if (this.fight) { this.fight = null; this.yard.focus(false); }
     if (this.golden?.t) { this.targets.release(this.golden.t); this.golden.t = null; }
     if (this.booth) { this.scene.remove(this.booth); this.booth.geometry.dispose(); this.booth = null; this.stand = null; this.yard.focus(false); }
   }
@@ -186,7 +204,7 @@ export class Range implements RangeHandle, Stage {
   }
   /** A thumb on or just below a balloon takes hold of it, and stays out of the way. A target under the thumb is shot first; holding on still grabs. */
   private latch(held: boolean): boolean {
-    const b = this.probe().find((p) => p.kind === 'balloon' && p.born && !p.down); if (!b || !this.mode.open) return false;
+    const b = this.probe().find((p) => soaks(p.t) && p.born && !p.down); if (!b || !this.mode.open) return false;
     const dx = this.px - b.x, dy = this.py - b.y;
     if (Math.abs(dx) > b.r + 50 || dy < -b.r - 15 || dy > b.r + 130) return false;
     if (!held) { this.aim(); if (this.targets.pick(this.o, this.d, this.pad, (t) => t !== b.t)) return false; }
@@ -221,7 +239,7 @@ export class Range implements RangeHandle, Stage {
   private letGo = (): void => { this.held = false; this.pointer = -1; this.holdTrack = false; if (this.mode) this.mode.release(); if (this.looping) { this.looping = false; this.api.sfx.loop('trackTick', 0); } };
   private key = (e: KeyboardEvent): void => {
     if (this.show && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(Shift|Control|Alt|Meta|F\d+)$/.test(e.key)) { e.stopPropagation(); if (e.key === ' ') e.preventDefault(); if (!e.repeat) this.show.s.skip(); return; }
-    if (e.key === 'Escape' && this.drill && !this.paused) { e.stopPropagation(); this.abortDrill(); }
+    if (e.key === 'Escape' && this.act && !this.paused) { e.stopPropagation(); this.abortDrill(); }
   };
 
   private askLock(): void {
@@ -248,7 +266,7 @@ export class Range implements RangeHandle, Stage {
     } else {
       this.aimNotice();
       // A drill that is waiting for the mouse asks once more when the browser's cool-down is over.
-      if (this.drill && !this.retry) this.retry = 1.4;
+      if (this.act && !this.retry) this.retry = 1.4;
     }
   }
   private lockErr = (): void => { if (!this.promised && this.fps) { this.asking = false; this.refused(''); } };
@@ -259,7 +277,7 @@ export class Range implements RangeHandle, Stage {
     this.locked = on; if (on) { this.retry = 0; this.everLocked = true; this.lockFails = 0; this.hud.notice(null); }
     this.letGo(); this.api.pointerLockChanged(on); this.modeChanged();
     // Esc or losing the window ends a drill. Letting the mouse go on purpose only holds it.
-    if (!on && !letting && this.drill && this.drill.phase !== 'over' && !this.paused && this.fps) this.abortDrill();
+    if (!on && !letting && this.act && this.act.phase !== 'over' && !this.paused && this.fps) this.abortDrill();
   };
   private aimNotice(): void { this.hud.notice('Click to aim', 1e9); }
   private modeChanged(): void {
@@ -288,18 +306,18 @@ export class Range implements RangeHandle, Stage {
     let h = this.targets.pick(this.o, this.d, this.pad);
     if (!h && this.touch) h = this.targets.pick(this.o, this.d, this.loose, (t) => MOVING.has(t.kind));
     this.mode.shot();
-    if (h?.target.kind === 'balloon') { this.squirt(h); return; }
+    if (h && soaks(h.target)) { this.squirt(h); return; }
     this.gun.shoot(); this.hud.kick(); this.gun.muzzle(this.v);
     this.api.sfx.play('shot', { volume: 0.5 * this.gun.loud, pitch: this.gun.pitch * (0.96 + Math.random() * 0.08) });
     // Scenery comes last: whatever can be scored has already had its chance.
-    const near = !h && this.targets.live.some((t) => t.kind === 'balloon' && t.born && this.targets.test(t, this.o, this.d, 0.035, t.mesh.position.distanceTo(this.o)) > 0), prop = h || near ? null : this.scenic();
+    const near = !h && this.targets.live.some((t) => soaks(t) && t.born && this.targets.test(t, this.o, this.d, 0.035, t.mesh.position.distanceTo(this.o)) > 0), prop = h || near || this.fight ? null : this.scenic();
     const far = h ? h.point : prop ?? this.aimAt(-15);
     if (!h && !prop && far.y < 0) far.lerp(this.o, far.y / (far.y - this.o.y));
     this.fx.cork(this.v, far);
     if (h) { if (h.target.kind === 'golden') this.gotGolden(h); else this.mode.hit(h, now); return; }
     // Grabbing at a balloon and just missing it is tracking, not a stray shot.
     if (near) { this.holdTrack = true; return; }
-    if (!this.drill && this.yard.poke(this.o, this.d)) return;
+    if (!this.act && this.yard.poke(this.o, this.d)) return;
     // Playing with the yard is free. In a drill the shot is still a miss.
     if (prop) { this.props!.strike(this.o, this.d, this.pad); if (!this.drill) return; }
     this.mode.miss(now);
@@ -518,6 +536,7 @@ export class Range implements RangeHandle, Stage {
       this.cam.position.x += (nx * 0.22 * k - this.cam.position.x) * f; this.cam.position.y += (EYE + ny * 0.09 * k - this.cam.position.y) * (dt ? f : 1); this.cam.position.z = 0;
       this.cam.rotation.set(TILT, 0, 0, 'YXZ');
     }
+    if (this.tremor > 0) { this.tremor = Math.max(0, this.tremor - dt * 1.9); const k = this.tremor ** 2 * 0.09; this.cam.position.x += Math.sin(this.time * 71) * k; this.cam.position.y += Math.sin(this.time * 89 + 1) * k; }
     this.cam.updateMatrixWorld();
   }
 
@@ -533,21 +552,21 @@ export class Range implements RangeHandle, Stage {
     // The breeze picks up while Tailwind lasts.
     this.gustLeft -= dt; this.time += dt; this.windT += dt * (this.gustLeft > 0 ? 2.6 : 1); this.wind.value = calm ? 0 : this.windT; this.targets.calm = calm;
     if (this.echoes.length) { for (const e of this.echoes) e.t -= dt; const due = this.echoes.filter((e) => e.t <= 0); if (due.length) { this.echoes = this.echoes.filter((e) => e.t > 0); for (const e of due) e.f(); } }
-    if (this.retry > 0 && (this.retry -= dt) <= 0) { this.retry = 0; if (this.drill?.waiting) this.askLock(); }
-    if (this.drill) this.drill.waiting = this.fps && !this.locked;
+    if (this.retry > 0 && (this.retry -= dt) <= 0) { this.retry = 0; if (this.act?.waiting) this.askLock(); }
+    if (this.act) this.act.waiting = this.fps && !this.locked;
     // A drill keeps the gun it started with.
-    if (!this.drill && this.gun.change(this.api.gunLook())) this.api.sfx.play('whoosh', { volume: 0.45, pitch: 1.25, pan: 0.3 });
+    if (!this.act && this.gun.change(this.api.gunLook())) this.api.sfx.play('whoosh', { volume: 0.45, pitch: 1.25, pan: 0.3 });
     this.mode.update(dt);
     this.fly(dt);
     if (this.booth) { this.boothUp = calm ? 1 : Math.min(1, this.boothUp + dt / 0.55); const u = 1 - this.boothUp; this.booth.position.y = -5 * u * u * u + Math.sin(this.boothUp * Math.PI) * 0.12; }
     this.targets.update(dt, this.cam.position);
-    const want = calm || this.drill ? 0 : this.api.flow() * 1.4;
+    const want = calm || this.act ? 0 : this.api.flow() * 1.4;
     if (Math.abs(want - this.flowFov) > 0.01) { this.flowFov += (want - this.flowFov) * (1 - Math.exp(-dt * 1.5)); this.lens(this.flowFov); }
     this.pose(dt);
     this.aim();
     // Tracking: judged on exactly the frame about to be shown.
     let wet = false;
-    const b = this.targets.live.find((t) => t.kind === 'balloon');
+    const b = this.targets.live.find(soaks);
     this.tapT -= dt;
     if (b && this.held && this.mode.open) {
       if (this.touch && !this.latched && performance.now() - this.holdAt > 200 && this.latch(true)) { this.holdTrack = true; this.aim(); }
@@ -556,12 +575,14 @@ export class Range implements RangeHandle, Stage {
       if (this.holdTrack || h || performance.now() - this.holdAt > 350) {
         wet = this.holdTrack = true;
         if (h && Math.random() < dt * 40) this.fx.burst(h.point.x, h.point.y, h.point.z, { n: 2, speed: 2.4, colors: [0xbfeaff, 0xffffff], size: 0.65, life: 0.4, dz: 1.7 });
+        // The hose takes out whatever a boss throws, too.
+        if (this.fight) { const j = this.targets.pick(this.o, this.d, this.loose, (t) => t.kind === 'foe'); if (j) this.mode.hit(j, performance.now()); }
         this.mode.hold(dt, h?.target ?? null);
         this.looping = true; this.api.sfx.loop('trackTick', h ? 0.55 + 0.45 * b.fill : 0.2);
       }
     }
     if (!wet && this.looping) { this.looping = false; this.api.sfx.loop('trackTick', 0); this.mode.release(); }
-    const near = b && !this.drill && b.born > 0 && this.api.teachBalloon();
+    const near = b && b.born > 0 && (this.fight ? b.fill < 0.12 : !this.drill && this.api.teachBalloon());
     this.hud.tag(near ? 'Hold fire' : null, b?.mesh.position, b ? (0.62 * b.scale * this.focal) / b.mesh.position.distanceTo(this.o) + 16 : 0, this.cam, this.w, this.h);
     this.v2.copy(this.d).applyQuaternion(this.q.copy(this.cam.quaternion).invert());
     this.gun.update(dt, this.v2, wet, calm, this.time);
@@ -588,7 +609,7 @@ export class Range implements RangeHandle, Stage {
 
   private fly(dt: number): void {
     const g = this.golden;
-    if (!g || this.drill) return;
+    if (!g || this.act) return;
     g.at += dt;
     const u = g.at / g.dur, X = this.half10 * 0.95 + 0.7, hops = Math.max(1, Math.round(g.dur / 1.85));
     if (u >= 1) { if (g.t) this.targets.release(g.t); this.golden = null; return; }
@@ -614,6 +635,7 @@ export class Range implements RangeHandle, Stage {
       return { kind: t.kind, x: (c.x * 0.5 + 0.5) * this.w, y: (0.5 - c.y * 0.5) * this.h, r: (r / d) * this.focal, born: t.born, down: t.down, slot: t.slot, t };
     });
   }
+  get inBoss(): BossFight | null { return this.fight; }
   get inDrill(): string | null { return this.drill ? this.drill.phase : null; }
   get isCursor(): boolean { return !this.fps; }
 }

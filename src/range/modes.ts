@@ -43,6 +43,15 @@ export interface Stage {
   /** What the yard held last time anyone looked. Outlives drills, so a target opened during one still gets its entrance. */
   readonly known: { cans: number; plates: number; balloon: boolean; coin: boolean; local: LocalId | null };
   whiff(text?: string): void;
+  /** Puts something of a mode's own into the scene, or takes it out again. */
+  enter(o: THREE.Object3D, on: boolean): void;
+  /** The ground shakes, 0..1. */
+  quake(k: number): void;
+  /** Everything stops for a blink. */
+  jolt(sec: number): void;
+  readonly toy: THREE.Material;
+  /** Fight over: back to free play, then tell the core. */
+  fought(won: boolean, at: THREE.Vector3): void;
   /** Drill over: back to free play, then tell the core. */
   finished(r: DrillResult): void;
 }
@@ -68,7 +77,7 @@ let roll: () => number = Math.random;
 const pick = <T>(a: readonly T[]): T => a[Math.floor(roll() * a.length)]!;
 const rand = (a: number, b: number): number => a + roll() * (b - a);
 
-class Later {
+export class Later {
   private q: { t: number; f: () => void }[] = [];
   add(t: number, f: () => void): void { this.q.push({ t, f }); }
   step(dt: number): void { for (const e of this.q) e.t -= dt; const due = this.q.filter((e) => e.t <= 0); if (due.length) { this.q = this.q.filter((e) => e.t > 0); for (const e of due) e.f(); } }

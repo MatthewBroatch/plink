@@ -43,12 +43,12 @@ describe('pacing', () => {
     expect((r.split.helpers + r.split.flow) / total).toBeGreaterThan(0.35);
     for (const k of ['drills', 'quests', 'golden', 'balloons'] as const) {
       // The golden barrel and the balloon are each held to a quarter of what the yard pays, and the yard is a small
-      // part of all tin, so their floor is lower than the others'.
-      expect(r.split[k] / total, k).toBeGreaterThan(k === 'golden' || k === 'balloons' ? 0.02 : 0.03);
+      // part of all tin, so their floor is lower than the others'. Bosses take a slice too, and this is one seed: the median is 4%.
+      expect(r.split[k] / total, k).toBeGreaterThan(k === 'golden' || k === 'balloons' ? 0.015 : 0.03);
       expect(r.split[k] / total, k).toBeLessThan(0.4);
     }
     // One seed of a noisy measure: the table in docs/ECONOMY.md has the medians.
-    for (const [h, x] of Object.entries(r.ratio)) { expect(x, `${h} h`).toBeGreaterThan(1.5); expect(x, `${h} h`).toBeLessThan(15); }
+    for (const [h, x] of Object.entries(r.ratio)) { expect(x, `${h} h`).toBeGreaterThan(1.5); expect(x, `${h} h`).toBeLessThan(20); } // a boss or two lands in the first half hour
   });
   it('has to-do and achievement entries that are unique', () => {
     expect(new Set(TODOS.map((t) => t.text)).size).toBe(TODOS.length);

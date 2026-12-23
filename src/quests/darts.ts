@@ -43,7 +43,7 @@ class Darts implements Game {
     this.lungs = 2.7 + m * 0.03 + (m >= 10 ? 1.1 : 0);
     this.magnet = m >= 15 ? 2.6 : 0;
     this.card = layer(126, 176, 3, paintQueen);
-    this.newCall();
+    env.seeded('call', () => this.newCall());
   }
 
   // ---------- Calls ----------
@@ -99,7 +99,7 @@ class Darts implements Game {
     else { const k = damp(7, dt); this.ox -= this.ox * k; this.oy -= this.oy * k; }
     this.hx = (px - this.cx - this.ox) / this.S(); this.hy = (py - this.cy - this.oy) / this.S();
     if (this.flight) { this.flight.t += dt; if (this.flight.t >= this.flight.dur) this.land(); }
-    if (this.next > 0) { this.next -= dt; if (this.next <= 0) { if (this.stuck.length > 5) this.stuck.splice(0, this.stuck.length - 2); this.newCall(); } }
+    if (this.next > 0) { this.next -= dt; if (this.next <= 0) { if (this.stuck.length > 5) this.stuck.splice(0, this.stuck.length - 2); env.seeded('call', () => this.newCall()); } }
     if (env.playing && this.left <= 0 && !this.flight) env.endEarly(0.9);
   }
   down() { if (this.cool > 0 || this.flight || this.left <= 0) return; this.hold = true; this.holdT = 0; }
@@ -253,6 +253,7 @@ class Darts implements Game {
   }
 
   hud() { return { left: { value: String(this.hits), label: 'targets' }, right: { value: this.run > 1 ? `×${this.run}` : 'none', label: 'streak' } }; }
+  points() { return this.pts * 10; }
   result() {
     const near = this.missMm.length ? this.missMm.reduce((a, b) => a + b, 0) / this.missMm.length : 0;
     return {

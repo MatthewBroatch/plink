@@ -5,6 +5,7 @@ import { COLLECTIBLES } from '../content/collectibles';
 import { DRILLS } from '../content/drills';
 import { DRILL_UNLOCK, PERKS, QUEST_DEFS, SHED, TUNE, ZONES } from '../content/meta';
 import { ACHIEVEMENTS, TODOS } from '../content/goals';
+import { BOSS, BOSSES, type BossDef } from '../content/bosses';
 import { LOCAL, type LocalDef, type LocalId } from '../content/locals';
 import { TARGET, TARGETS, TARGET_CURVE, TARGET_STEPS, type TargetId } from '../content/targets';
 import { GUN_COST, GUN_GROWTH, GUN_LOOKS, gunLook, gunValue } from '../content/gun';
@@ -65,6 +66,7 @@ export class Game {
       { name: 'Yard targets', x: 1 + TUNE.targetAll * this.targetLevels() },
       { name: 'Achievements', x: 1 + TUNE.achievement * this.s.achievements.length },
       { name: 'Blue ribbons', x: (1 + (TUNE.ribbon + 0.005 * this.perk('interest')) * this.s.ribbonsEver) ** TUNE.ribbonSoft },
+      { name: 'Boss trophies', x: 1 + TUNE.bossTrophy * this.trophies() },
       { name: 'Word of Mouth', x: 1.35 ** this.perk('word') },
       { name: 'Location', x: this.zoneMult() },
     ];
@@ -101,7 +103,7 @@ export class Game {
   flowMult() { return 1 + this.s.flow * (this.mods().flowMax - 1); }
   buff(id: string) { return this.s.buffs.reduce((x, b) => (b.id === id ? x * b.mult : x), 1); }
   /** Timed boosts on all tin. */
-  private rush() { return this.buff('frenzy') * this.buff('tailwind') * this.buff('champ'); }
+  private rush() { return this.buff('frenzy') * this.buff('tailwind') * this.buff('champ') * this.buff('quester'); }
   tps() { return this.baseTps() * this.flowMult() * this.rush(); }
   /** Flat pay of one average hit, before Flow. */
   rigValue(level = this.s.rig) { return gunValue(level); }
@@ -169,8 +171,8 @@ export class Game {
   }
   perkCost(id: string) { const d = PERKS.find((x) => x.id === id)!; return Math.ceil(d.cost * d.growth ** this.perk(id)); }
   /** Ribbons a road trip would give now. */
-  ribbonGain() { const n = Math.floor((this.s.runTin / TUNE.ribbonAt) ** TUNE.ribbonPow * 3); return n >= TUNE.ribbonMin ? n : 0; }
-  ribbonNextAt() { return TUNE.ribbonAt * (Math.max(TUNE.ribbonMin, this.ribbonGain() + 1) / 3) ** (1 / TUNE.ribbonPow); }
+  ribbonGain() { const n = Math.floor((this.s.runTin / TUNE.ribbonAt) ** TUNE.ribbonPow * 3 * this.bossRibbons()); return n >= TUNE.ribbonMin ? n : 0; }
+  ribbonNextAt() { return TUNE.ribbonAt * (Math.max(TUNE.ribbonMin, this.ribbonGain() + 1) / 3 / this.bossRibbons()) ** (1 / TUNE.ribbonPow); }
   awayCap() { return (TUNE.awayHours + this.shed('patch') + 3 * this.perk('owl')) * 3600; }
   awayRate() { return Math.min(1, TUNE.awayRate + 0.05 * this.shed('nightshift') + 0.003 * this.level('tracking')); }
   /** Resource per hour earned without playing. Starts at mastery 5. */
@@ -201,6 +203,7 @@ export class Game {
     if (this.sinceHit > TUNE.flowGrace && s.flow > 0) s.flow = Math.max(0, s.flow - dt / (TUNE.flowDrain * this.mods().flowHold));
     for (const b of s.buffs) b.left -= dt;
     if (s.buffs.some((b) => b.left <= 0)) s.buffs = s.buffs.filter((b) => b.left > 0);
+    if (s.boss.rest > 0) s.boss.rest = Math.max(0, s.boss.rest - dt);
     this.slow(dt);
     s.stats.playSec += dt;
     if (this.target('golden')) s.goldenIn -= dt;
@@ -218,7 +221,9 @@ export class Game {
     const r: AwayReport = { seconds, counted, tin: this.baseTps() * counted * this.awayRate(), res: {} };
     this.earn(r.tin);
     this.slow(seconds, r.res);
-    this.s.flow = 0; this.s.buffs = [];
+    // What was won in a race waits for the player to come back. Everything else has blown over.
+    this.s.flow = 0; this.s.buffs = this.prizes();
+    this.s.boss.rest = Math.max(0, this.s.boss.rest - seconds);
     return r;
   }
 
@@ -319,6 +324,36 @@ export class Game {
     this.earn(tin);
     return { title: `+${fmt(tin)}`, text: l.beaten };
   }
+  // ---------- Bosses ----------
+  /** Different bosses beaten at least once. */
+  trophies() { return BOSSES.filter((b) => this.s.boss.beaten[b.id]).length; }
+  /** What this trip's wins do to its ribbons. */
+  bossRibbons() { return 1 + TUNE.bossRibbons * Math.min(TUNE.bossWins, this.s.boss.run); }
+  bossHere(): BossDef { return BOSS[this.s.zone]; }
+  /** Has it a reason to come? Enough tin made here, and cans to come for. */
+  bossDue() { return this.target('can') > 0 && this.s.runTin >= this.bossHere().at; }
+  /** How hard it fights: one harder with every stop, and with every win on this trip. */
+  bossLevel() { return this.s.boss.run + ZONES.findIndex((z) => z.id === this.s.zone); }
+  /** The one that turns up by itself now. */
+  nextBoss(): BossDef | null { return this.bossDue() && this.s.boss.rest <= 0 ? this.bossHere() : null; }
+  /** One that got away can be called back without waiting. */
+  canCallBoss() { return this.bossDue() && (this.s.boss.lost || this.s.boss.rest <= 0); }
+  /** null: the player walked off, which costs nothing. */
+  bossOver(won: boolean | null): GoldenReward {
+    const s = this.s, b = this.bossHere();
+    s.boss.lost = !won; s.boss.rest = won ? TUNE.bossRest : TUNE.bossSulk;
+    if (won === null) return { title: `${b.name} got bored`, text: 'It will be back' };
+    if (!won) {
+      const took = Math.floor(Math.min(s.tin * TUNE.bossTakes, this.baseTps() * TUNE.bossTakesSec));
+      s.boss.losses++; s.flow = 0; s.tin -= took; s.boss.loot += took;
+      return { title: `${b.name} wins`, text: took >= 1 ? `It made off with ${fmt(took)} tin. Beat it to get it back` : b.wins };
+    }
+    const back = s.boss.loot; s.tin += back; s.boss.loot = 0;
+    const tin = Math.max(this.baseTps() * TUNE.bossSec, this.plainShot() * TUNE.bossHits);
+    s.boss.run++; s.boss.beaten[b.id] = (s.boss.beaten[b.id] ?? 0) + 1;
+    this.earn(tin); this.dirty();
+    return { title: `+${fmt(tin)}`, text: back >= 1 ? `And your ${fmt(back)} back` : b.beaten };
+  }
   golden(): GoldenReward {
     const s = this.s, up = this.targetMult('golden'), g = (1 + 0.3 * this.perk('gilded')) * Math.min(TUNE.goldenLong, 1 + 0.16 * Math.max(0, this.target('golden') - 1)), r = this.rng();
     s.stats.golden++;
@@ -368,13 +403,15 @@ export class Game {
   }
   /** A live race costs a ticket at the starting line, never for looking. */
   enterRace(): boolean { if (this.s.tickets < 1) return false; this.s.tickets--; return true; }
+  /** Boosts won against another person: they last through time away and road trips. */
+  private prizes() { return this.s.buffs.filter((b) => b.id === 'champ' || b.id === 'quester'); }
   /** The race never got its result, through no fault of the player's. */
   refundRace() { this.s.tickets++; }
-  /** null is a dead heat: the ticket comes back. */
-  finishRace(won: boolean | null): { tin: number } {
-    const s = this.s; s.live.races++; let tin = 0;
-    if (won) { s.live.wins++; const left = s.buffs.find((b) => b.id === 'champ')?.left ?? 0; this.boost('champ', 'Race winner', TUNE.champMult, Math.min(TUNE.champSec * 2, left + TUNE.champSec)); }
-    else if (won === null) s.tickets++;
+  /** Every win adds an hour to what is left. null is a dead heat: the ticket comes back, if there was one. */
+  finishRace(won: boolean | null, quest = false): { tin: number } {
+    const s = this.s, book = quest ? s.liveQuests : s.live, id = quest ? 'quester' : 'champ'; book.races++; let tin = 0;
+    if (won) { book.wins++; const left = s.buffs.find((b) => b.id === id)?.left ?? 0; this.boost(id, quest ? 'Quest winner' : 'Race winner', quest ? TUNE.questerMult : TUNE.champMult, left + TUNE.champSec); }
+    else if (won === null && !quest) s.tickets++;
     else { tin = Math.max(this.baseTps() * TUNE.secondSec, this.plainShot() * 15); this.earn(tin); }
     this.dirty();
     return { tin };
@@ -507,7 +544,7 @@ export class Game {
     this.s.ribbons -= c; this.s.perks[id] = this.perk(id) + 1; this.dirty();
     return true;
   }
-  zoneOpen(id: ZoneId) { return this.s.ribbonsEver >= ZONES.find((z) => z.id === id)!.ribbons; }
+  zoneOpen(id: ZoneId) { const i = ZONES.findIndex((z) => z.id === id); return i < this.s.stops || this.s.ribbonsEver >= ZONES[i]!.ribbons; }
   setZone(id: ZoneId): boolean {
     if (!this.zoneOpen(id)) return false;
     this.s.zone = id; this.dirty(); this.emit({ t: 'zone', id });
@@ -519,7 +556,8 @@ export class Game {
     const g = this.ribbonGain(), s = this.s;
     if (g < 1) return 0;
     s.ribbons += g; s.ribbonsEver += g; s.prestiges++;
-    s.tin = 0; s.runTin = 0; s.helpers = {}; s.upgrades = []; s.rig = 0; s.flow = 0; s.buffs = [];
+    s.tin = 0; s.runTin = 0; s.helpers = {}; s.upgrades = []; s.rig = 0; s.flow = 0; s.buffs = this.prizes();
+    Object.assign(s.boss, { run: 0, rest: 0, lost: false, loot: 0 });
     for (const k of Object.keys(s.targets)) s.targets[k] = Math.min(1, s.targets[k]!); // the toys stay, their levels do not
     this.arrive();
     this.dirty();

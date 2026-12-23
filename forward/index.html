@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>PLINK has moved</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#1f49a8;color:#fbfaf3;font:600 20px/1.5 system-ui,sans-serif;text-align:center}a{color:#f7b92b}</style>
+</head>
+<body>
+<p>PLINK has moved, and your tin is coming with you.<br><a id="go" href="https://plink-game.pages.dev/">Carry on playing</a></p>
+<script>
+  // The save goes along in the part of the address after #, which is never sent to a server. It also stays here.
+  var to = 'https://plink-game.pages.dev/', rest = location.hash.slice(1), save = null;
+  try { save = localStorage.getItem('plink.save'); } catch (e) { /* storage blocked */ }
+  if (save) to += '#move=PLINK1:' + btoa(unescape(encodeURIComponent(save))) + (rest ? '~' + rest : '');
+  else if (rest) to += '#' + rest;
+  document.getElementById('go').href = to;
+  location.replace(to);
+</script>
+</body>
+</html>

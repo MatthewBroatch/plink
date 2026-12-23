@@ -19,7 +19,7 @@ export function newState(now: number): GameState {
     tickets: 2, ticketT: 0, ribbons: 0, ribbonsEver: 0, perks: {}, prestiges: 0,
     zone: 'backyard', buffs: [], goldenIn: 60, todo: 0, achievements: [], seen: [],
     stats: { shots: 0, hits: 0, bulls: 0, trackSec: 0, golden: 0, pops: 0, coins: 0, locals: 0, playSec: 0, seenSec: 0, bestTps: 0, startedAt: now },
-    daily: { day: 0, best: 0, trace: [], tries: 0, days: 0, wins: 0 }, live: { races: 0, wins: 0 }, rival: null, name: '',
+    daily: { day: 0, best: 0, trace: [], tries: 0, days: 0, wins: 0 }, live: { races: 0, wins: 0 }, liveQuests: { races: 0, wins: 0 }, boss: { beaten: {}, losses: 0, run: 0, rest: 0, lost: false, loot: 0 }, stops: 1, rival: null, name: '',
     settings: structuredClone(DEFAULT_SETTINGS), savedAt: now,
   };
 }
@@ -45,6 +45,7 @@ function merge<T>(base: T, saved: unknown): T {
 function repair(s: GameState): GameState {
   if (!ZONES.some((z) => z.id === s.zone)) s.zone = 'backyard';
   s.buffs = s.buffs.filter((b) => isObj(b) && Number.isFinite(b.mult) && Number.isFinite(b.left));
+  s.boss.beaten = Object.fromEntries(Object.entries(s.boss.beaten).filter(([, n]) => Number.isInteger(n) && n > 0));
   for (const k of ['helpers', 'shed', 'perks', 'found', 'targets'] as const) {
     s[k] = Object.fromEntries(Object.entries(s[k]).filter(([, n]) => Number.isInteger(n) && n >= 0));
   }
@@ -68,6 +69,8 @@ export function deserialize(json: string, now: number): GameState {
     s.yard = 2; s.rig = gunFromFine(Math.max(0, s.rig));
     for (const k of Object.keys(s.targets)) if (s.targets[k]! > 1) s.targets[k] = 1 + Math.floor((s.targets[k]! - 1) / 4);
   }
+  // Stops used to open sooner. Whoever had been let in stays in.
+  if (raw.stops === undefined) s.stops = [0, 3, 50, 350, 2_800].filter((n) => s.ribbonsEver >= n).length;
   return repair(s);
 }
 export const exportCode = (s: GameState) => 'PLINK1:' + btoa(unescape(encodeURIComponent(serialize(s))));

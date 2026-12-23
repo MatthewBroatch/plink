@@ -3,7 +3,7 @@ import { Arcade, newPlayer, type Player, type Seat } from '../src/live/arcade';
 
 interface Env { ARCADE: DurableObjectNamespace<LiveArcade> }
 /** Only the real game may use it, and a copy running on a developer's own computer against a local server. */
-const HOME = 'https://matthewbroatch.github.io', LOCAL = /^http:\/\/([\w-]+\.)?localhost:\d+$/;
+const HOMES = ['https://plink-game.pages.dev', 'https://matthewbroatch.github.io'], LOCAL = /^http:\/\/([\w-]+\.)?localhost:\d+$/;
 const MAX_PLAYERS = 1000;
 
 export default {
@@ -11,7 +11,7 @@ export default {
     const url = new URL(req.url), from = req.headers.get('Origin') ?? '', here = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
     if (url.pathname !== '/live') return new Response('PLINK live races', { status: url.pathname === '/' ? 200 : 404 });
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
-    if (from !== HOME && !(here && LOCAL.test(from))) return new Response('Not from here', { status: 403 });
+    if (!HOMES.includes(from) && !(here && LOCAL.test(from))) return new Response('Not from here', { status: 403 });
     return env.ARCADE.get(env.ARCADE.idFromName('one')).fetch(req);
   },
 };

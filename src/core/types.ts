@@ -3,6 +3,7 @@
  * Owned by the Head of Engineering. Ask before changing it: everyone builds against this file.
  */
 
+import type { BossDef, BossId } from '../content/bosses';
 import type { LocalId } from '../content/locals';
 import type { RoundSpec } from './round';
 
@@ -120,6 +121,8 @@ export interface RangeApi {
   balloon(): GoldenReward;
   /** The enemy of this stop has taken its last hit. Pays out; draw title and text like a burst balloon. */
   beaten(): GoldenReward;
+  /** The boss is down, or it has won, or (null) the player walked off. Pays out a win; draw title and text either way. */
+  bossOver(won: boolean | null): GoldenReward;
   /** What free play should hold right now. Read it often: the player opens and levels targets mid-play. */
   yard(): Readonly<YardPlan>;
   /** Index into GUN_LOOKS (src/content/gun.ts). Goes up with the popgun's level, and back to 0 after a road trip. */
@@ -140,8 +143,10 @@ export interface RangeHandle {
   setZone(id: ZoneId): void;
   refreshHelpers(): void;
   applySettings(): void;
+  /** Clears the yard for a fight, then api.bossOver. `level` is how many have been beaten this trip: 0 is the kindest. */
+  startBoss(def: BossDef, level: number): void;
   /** The boss-fight entrance of a new target, over the whole stage. Calls `done` once, when play can go on. */
-  introduce(target: 'can' | 'plate' | 'balloon' | 'golden' | 'coin' | LocalId, title: string, line: string, done: () => void): void;
+  introduce(target: 'can' | 'plate' | 'balloon' | 'golden' | 'coin' | LocalId | BossId, title: string, line: string, done: () => void): void;
   /** FPS mode: capture or release the mouse. capture must be called from a click or key press. No effect in cursor mode. */
   captureMouse(on: boolean): void;
   /** true while a side quest or full-screen panel covers it: stop rendering and input. */
@@ -174,6 +179,8 @@ export interface QuestCtx {
   mastery: number;
   /** true when played without a ticket: same game, no loot. Show it quietly. */
   practice: boolean;
+  /** Set in a live race: everything the player meets comes from the seed, no skipping, and the real clock counts. `them` is the other one's score so far. */
+  race?: { seed: number; seconds: number; name: string; them(): number; tell(points: number): void; done(points: number): void };
   finish(r: QuestResult): void;
 }
 export interface QuestHandle { setPaused(p: boolean): void; dispose(): void }
@@ -215,6 +222,12 @@ export interface GameState {
   daily: { day: number; best: number; trace: number[]; tries: number; days: number; wins: number };
   /** Live races finished and won. */
   live: { races: number; wins: number };
+  /** The same, on side quests. */
+  liveQuests: { races: number; wins: number };
+  /** Bosses: times each was beaten, fights lost, wins on this trip, and seconds until the next may come. `lost` stays true until it is beaten. */
+  boss: { beaten: Record<string, number>; losses: number; run: number; rest: number; lost: boolean; /** Tin it made off with. Beating it gets this back. */ loot: number };
+  /** How many stops were already open when the ribbon gates were raised. They stay open. */
+  stops: number;
   /** The last challenge that arrived by link, so it can be raced again. */
   rival: { day: number; name: string; trace: number[]; beaten: boolean } | null;
   /** What friends see on a challenge. Goes nowhere but into the links the player sends. */

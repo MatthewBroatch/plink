@@ -20,6 +20,13 @@ export function svg(markup: string, cls = 'ico'): HTMLElement {
   return e;
 }
 
+/** A finger or mouse button that is down. What it is on must not be swapped for a copy before it comes up, or the tap is lost. */
+let pressed: { on: Node; till: number } | null = null;
+if (typeof addEventListener === 'function') {
+  addEventListener('pointerdown', (e) => { pressed = { on: e.target as Node, till: performance.now() + 350 }; }, true);
+  // The click comes just after the finger has gone.
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { if (pressed) pressed.till = Math.min(pressed.till, performance.now() + 40); }, true);
+}
 /** A piece of UI that rebuilds when `sig` changes and patches its live values in between. */
 export class View {
   readonly el: HTMLElement;
@@ -52,6 +59,7 @@ export class View {
   update() {
     const s = this.getSig();
     if (s !== this.sig) {
+      if (pressed && this.sig !== '\0' && performance.now() < pressed.till && this.el.contains(pressed.on)) return;
       this.sig = s; this.live = [];
       const top = this.el.scrollTop, focus = document.activeElement?.id;
       this.el.replaceChildren(...this.build(this).filter((k): k is Node | string => !!k));

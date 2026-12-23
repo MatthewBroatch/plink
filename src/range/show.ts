@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import { BOSSES, type BossId } from '../content/bosses';
 import type { LocalId } from '../content/locals';
 import type { Sfx } from '../core/types';
 import { Builder, CAN_H, PAL, PLATE_R, balloonGeometry, barrelGeometry, canGeometry, canMaterial, coinGeometry, plateGeometry } from './geo';
+import { bossGeometry } from './bossart';
 import { localGeometries, localGeometry } from './local';
 
-export type Star = 'can' | 'plate' | 'balloon' | 'golden' | 'coin' | LocalId;
+export type Star = 'can' | 'plate' | 'balloon' | 'golden' | 'coin' | LocalId | BossId;
+const BOSS_IDS: ReadonlySet<string> = new Set(BOSSES.map((b) => b.id));
 /** Seconds: the yard whips away, the hero appears, the title lands, the line follows, the way back starts. */
 const WHIP = 1.02, CUT = 1.24, SLAM = 2.2, LINE = 2.5, OUT = 3.8, FLASH = 0.1, SKIP = 0.8;
 const HERO: Record<Star, { a: number; b: number; ray: number; burst: string; chips: number[] }> = {
@@ -17,11 +20,21 @@ const HERO: Record<Star, { a: number; b: number; ray: number; burst: string; chi
   boulder: { a: 0x80501f, b: 0xa0692e, ray: 0xffe3ae, burst: '#1b3f8f', chips: [0x8790a3, 0xaab2c2, 0x666f82, 0xc9cfdb] },
   gull: { a: 0x17607a, b: 0x2482a0, ray: 0xffffff, burst: '#e23d28', chips: [PAL.white, PAL.white, 0x9fb0c4, 0xffcb30] },
   gnome: { a: 0x0d1330, b: 0x1d2a5e, ray: 0x9fb8ff, burst: '#e23d28', chips: [PAL.white, 0xbfe3f5, PAL.mustard, PAL.tomato] },
+  binzilla: { a: 0x5a1220, b: 0x8a1d2a, ray: 0xffd27a, burst: '#1b3f8f', chips: [0x3f8a4a, 0xf6d743, PAL.white, 0xd8422f] },
+  grabber: { a: 0x2b1656, b: 0x47268a, ray: 0xffa6d0, burst: '#e23d28', chips: [0xe9577b, 0x4b86dc, PAL.mustard, 0x7fd0b0] },
+  digger: { a: 0x3a2418, b: 0x66402a, ray: 0xffc46a, burst: '#e23d28', chips: [0xf2b01e, 0x8790a3, 0x5a626d, PAL.white] },
+  crab: { a: 0x0f3d52, b: 0x18627d, ray: 0xffe6a8, burst: '#e23d28', chips: [0xe0492e, 0xffcb30, PAL.white, 0xf4a36a] },
+  saucer: { a: 0x07231e, b: 0x0f4a3c, ray: 0x8dffb8, burst: '#1b3f8f', chips: [PAL.white, 0x1d2333, 0xf2a3ad, PAL.mustard] },
 };
 /** Every new enemy is announced in a higher key than the last. */
-const KEY: Record<Star, number> = { can: 1, plate: 2 ** (2 / 12), balloon: 2 ** (3 / 12), golden: 2 ** (5 / 12), coin: 2 ** (7 / 12), hotdog: 2 ** (3 / 12), boulder: 1, gull: 2 ** (5 / 12), gnome: 2 ** (7 / 12) };
+const KEY: Record<Star, number> = { can: 1, plate: 2 ** (2 / 12), balloon: 2 ** (3 / 12), golden: 2 ** (5 / 12), coin: 2 ** (7 / 12), hotdog: 2 ** (3 / 12), boulder: 1, gull: 2 ** (5 / 12), gnome: 2 ** (7 / 12),
+  // Bosses go down, not up.
+  binzilla: 2 ** (-3 / 12), grabber: 2 ** (-2 / 12), digger: 2 ** (-4 / 12), crab: 2 ** (-2 / 12), saucer: 2 ** (-1 / 12) };
 /** Seconds from the hero's cut to the moment it hits the ground, or the glass. */
-const LANDS: Partial<Record<Star, number>> = { can: 0.4, golden: 0.6, boulder: 0.4 };
+const LANDS: Partial<Record<Star, number>> = { can: 0.4, golden: 0.6, boulder: 0.4, binzilla: 0.4, grabber: 0.4, digger: 0.4, crab: 0.4, saucer: 0.4 };
+/** Falls out of the sky and leaves a hole. */
+const drop = (s: Star): boolean => s === 'can' || s === 'boulder' || BOSS_IDS.has(s);
+const DUST = [0x8f98ad, 0xa4adc0, 0x9aa3b6, 0x737c90];
 const CSS = `
 .rg-show>.rg-x,.rg-show>.rg-chase,.rg-show>.rg-tag,.rg-show>.rg-note,.rg-show>.rg-floats{display:none!important}
 .rg-boss{position:absolute;inset:0;overflow:hidden;font-family:'Bowlby One','Arial Black',sans-serif;color:#fbfaf3;contain:strict}
@@ -77,6 +90,7 @@ export class Show {
   private w = 0; private h = 0; private shake = 0; private leaving = -1; private cue = 0; private start: { q: THREE.Euler; fov: number }; private rest = 1;
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private v = new THREE.Vector3(); private s = new THREE.Vector3();
 
+  private get word(): string { return BOSS_IDS.has(this.o.star) ? 'BOSS FIGHT' : 'NEW ENEMY'; }
   constructor(private o: { renderer: THREE.WebGLRenderer; yard: THREE.Scene; view: THREE.PerspectiveCamera; toy: THREE.Material; gold: THREE.Material; root: HTMLElement; sfx: Sfx; calm: boolean; star: Star; title: string; line: string }) {
     const k = HERO[o.star], keep = <T extends { dispose(): void }>(x: T): T => { this.own.push(x); return x; };
     this.cam = new THREE.PerspectiveCamera().copy(o.view, false); this.start = { q: new THREE.Euler().setFromQuaternion(o.view.quaternion, 'YXZ'), fov: o.view.fov };
@@ -89,7 +103,7 @@ export class Show {
     this.scene.background = new THREE.Color(k.a);
     this.scene.add(this.back, this.rays, sun, rim, new THREE.HemisphereLight(0x8fb0ff, 0xffe9bd, 1.35), this.hero);
     this.body = this.build(keep); this.hero.add(this.body);
-    const drops = o.star === 'can' || o.star === 'boulder', soil = o.star === 'boulder' ? SAND : GRASS;
+    const drops = drop(o.star), soil = o.star === 'boulder' || o.star === 'digger' || o.star === 'crab' ? SAND : o.star === 'saucer' ? DUST : GRASS;
     if (drops || o.star === 'golden') { this.ground = new THREE.Mesh(keep(lawn(false, soil)), o.toy); this.ground.position.y = -1.65; this.ground.scale.y = 0.0001; this.scene.add(this.ground); if (drops) this.dent = keep(lawn(true, soil)); }
     this.chips = keep(new THREE.InstancedMesh(keep(new THREE.TetrahedronGeometry(0.16, 0)), keep(new THREE.MeshBasicMaterial({ fog: false })), 110)); this.chips.frustumCulled = false; this.scene.add(this.chips);
     const c = new THREE.Color(); for (let i = 0; i < 110; i++) { this.bits.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0, s: 1, w: 0 }); this.chips.setMatrixAt(i, this.m4.makeScale(0, 0, 0)); this.chips.setColorAt(i, c.set(k.chips[i % k.chips.length]!)); }
@@ -98,7 +112,7 @@ export class Show {
     const st = document.createElement('style'); st.textContent = CSS; this.box.append(st);
     const put = (cls: string): HTMLDivElement => { const d = document.createElement('div'); d.className = cls; d.style.opacity = '0'; this.box.append(d); return d; };
     const dim = put('rg-dim'), tapeA = put('rg-tape'), tapeB = put('rg-tape'), band = put('rg-band'), pow = put('rg-pow'), title = put('rg-title'), line = put('rg-line'), white = put('rg-white');
-    const sp = document.createElement('span'); sp.textContent = 'NEW ENEMY'; band.append(sp); line.textContent = o.line;
+    const sp = document.createElement('span'); sp.textContent = this.word; band.append(sp); line.textContent = o.line;
     const pts = Array.from({ length: 44 }, (_, i) => { const a = (i / 44) * Math.PI * 2, r = i % 2 ? 37 : 47 + 3 * Math.sin(i * 2.7); return `${(50 + Math.cos(a) * r).toFixed(1)},${(50 + Math.sin(a) * r).toFixed(1)}`; }).join(' ');
     pow.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" width="100%" height="100%" style="overflow:visible"><polygon points="${pts}" fill="${k.burst}" stroke="#fbfaf3" stroke-width="5" vector-effect="non-scaling-stroke"/></svg>`;
     this.el = { dim, tapeA, tapeB, band, pow, title, line, white };
@@ -117,6 +131,7 @@ export class Show {
       case 'golden': return m(barrelGeometry(), this.o.gold, 4.7);
       case 'coin': return m(coinGeometry(1), keep(new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x4a2a10 })), 10.5);
       case 'gull': { const all = localGeometries(); all.forEach(keep); this.wings = [all[2]!, all[4]!]; return m(all[2]!, this.o.toy, 2.5); }
+      case 'binzilla': case 'grabber': case 'digger': case 'crab': case 'saucer': return m(bossGeometry(this.o.star), this.o.toy, 1);
       default: return m(localGeometry(this.o.star), this.o.toy, this.o.star === 'hotdog' ? 3.2 : this.o.star === 'boulder' ? 3.1 : 2.55);
     }
   }
@@ -130,7 +145,7 @@ export class Show {
     this.w = w; this.h = h;
     const g = document.createElement('canvas').getContext('2d')!, ems = (s: string): number => { g.font = "100px 'Bowlby One','Arial Black',sans-serif"; return g.measureText(s).width / 100; };
     const { band, tapeA, tapeB, title, line, pow } = this.el;
-    const big = Math.min((w * 0.9) / ems('NEW ENEMY'), h * 0.27), bh = big * 1.55, th = Math.max(14, big * 0.2), mid = h * 0.47;
+    const big = Math.min((w * 0.9) / ems(this.word), h * 0.27), bh = big * 1.55, th = Math.max(14, big * 0.2), mid = h * 0.47;
     band.style.cssText += `;font-size:${big}px;height:${bh}px;top:${mid - bh / 2}px`;
     for (const [e, y] of [[tapeA, mid - bh / 2 - th * 1.5], [tapeB, mid + bh / 2 + th * 0.5]] as const) e.style.cssText += `;height:${th}px;top:${y}px`;
     // One line or two, whichever lets the letters be bigger.
@@ -157,11 +172,12 @@ export class Show {
     // Something that falls is heard when it lands. Anything else is simply there.
     if (lands) list.push([CUT + lands - 0.4, () => sfx.play('bossFall', { pitch })], [CUT + lands, () => { sfx.play('bossSmash', { pitch }); this.hit(1); }]); else list.push([CUT, () => sfx.play('bossReveal', { pitch })]);
     // Two chords up to the name, tucked in after the dust where there is any.
-    if ((star === 'can' || star === 'boulder') && lands) list.push([SLAM + 0.07 - 0.32, stab(0.8, 0)], [SLAM + 0.07 - 0.16, stab(1, 2)]); else if (lands) list.push([SLAM + 0.07 - 0.16, stab(1, 2)]); else list.push([SLAM + 0.07 - 0.48, stab(0.78, 0)], [SLAM + 0.07 - 0.24, stab(1, 2)]);
+    if (drop(star) && lands) list.push([SLAM + 0.07 - 0.32, stab(0.8, 0)], [SLAM + 0.07 - 0.16, stab(1, 2)]); else if (lands) list.push([SLAM + 0.07 - 0.16, stab(1, 2)]); else list.push([SLAM + 0.07 - 0.48, stab(0.78, 0)], [SLAM + 0.07 - 0.24, stab(1, 2)]);
     if (!calm) {
       const plink = (v: number, p: number) => () => sfx.play('plink', { volume: v, pitch: p }), at = (s: number, f: () => void): void => { list.push([CUT + s, f]); };
       if (star === 'can') { at(0.05, () => sfx.play('whoosh', { volume: 0.9, pitch: 2.2 })); at(LANDS.can!, () => { plink(1.6, 0.3)(); this.spray(0, -1.5, 0.4, 46, 6, 4); }); at(0.55, plink(0.5, 0.32)); }
       if (star === 'boulder') { at(0.05, () => sfx.play('whoosh', { volume: 1, pitch: 1.2 })); at(LANDS.boulder!, () => { sfx.play('poof', { volume: 1.2, pitch: 0.5 }); this.spray(0, -1.5, 0.4, 60, 7, 4); }); }
+      if (BOSS_IDS.has(star)) { at(0.05, () => sfx.play('whoosh', { volume: 1.2, pitch: 0.7 })); at(LANDS.binzilla!, () => { sfx.play('poof', { volume: 1.6, pitch: 0.35 }); sfx.play('dart', { volume: 1.4, pitch: 0.4 }); this.spray(0, -1.5, 0.4, 80, 8, 4.5); }); at(0.62, () => { sfx.play('squawk', { volume: 1.6, pitch: 0.35 }); this.hit(0.5); }); }
       if (star === 'hotdog') { at(0.02, () => { sfx.play('yelp', { volume: 1.5 }); sfx.play('whoosh', { volume: 1, pitch: 1.4 }); }); at(0.4, () => { sfx.play('yelp', { volume: 1.5, pitch: 1.25 }); sfx.play('whoosh', { volume: 1, pitch: 1.8 }); }); at(0.72, () => { sfx.play('cloth', { volume: 1.4, pitch: 1.7 }); this.spray(0.6, -1.2, 0.6, 22, 4, 2); }); }
       if (star === 'gull') { at(0.04, () => sfx.play('whoosh', { volume: 1, pitch: 0.7 })); at(0.3, () => { sfx.play('squawk', { volume: 1.8 }); this.spray(0, 0, 3, 24, 5, 1); }); at(0.86, () => sfx.play('squawk', { volume: 1.2, pitch: 1.2 })); }
       if (star === 'gnome') { at(0.02, () => sfx.play('whoosh', { volume: 1, pitch: 0.4 })); for (let i = 0; i < 4; i++) at(0.12 + i * 0.2, () => sfx.play('firefly', { volume: 1.6, pitch: 0.6 + (i % 2) * 0.2 })); }
@@ -225,11 +241,14 @@ export class Show {
   private act(s: number, D: number): void {
     const { star, calm } = this.o, b = this.body, r = this.rest, after = Math.max(0, s - (SLAM - CUT)), sway = Math.sin(after * 1.8) * 0.12;
     b.scale.setScalar(r);
-    if (star === 'can' || star === 'boulder') {
+    if (drop(star)) {
       // Drops out of the sky and stays exactly where it lands.
       const f = calm ? 1 : unit(s / 0.4), hit = calm ? 1 : unit((s - 0.4) / 0.12), sq = calm ? 0 : s > 0.4 ? Math.exp(-(s - 0.4) * 9) * Math.cos((s - 0.4) * 26) * 0.28 : -0.1;
       b.position.set(0, mix(11, 0, f * f) - 0.28 * hit, 0); b.scale.set(r * (1 + sq * 0.6), r * (1 - sq), r * (1 + sq * 0.6));
-      if (star === 'boulder') { b.position.y -= 0.15; b.rotation.set(calm ? 0 : (1 - f) * 5, 0.3 + after * 0.15, 0); } else b.rotation.set(0, -Math.PI / 2 - 0.35 + (calm ? 0.25 : (1 - f) * -4 + after * 0.32), calm ? 0.05 : 0.07 * hit);
+      if (star === 'boulder') { b.position.y -= 0.15; b.rotation.set(calm ? 0 : (1 - f) * 5, 0.3 + after * 0.15, 0); } else if (BOSS_IDS.has(star)) {
+        // It lands, looks up, and leans in to have a good look at you.
+        const up = calm ? 1 : ease(unit((s - 0.6) / 0.3)); b.position.y += 0.12; b.position.z = up * 0.9; b.rotation.set(mix(0.35, -0.06, up), sway * 1.4, calm ? 0 : Math.sin(after * 2.6) * 0.04);
+      } else b.rotation.set(0, -Math.PI / 2 - 0.35 + (calm ? 0.25 : (1 - f) * -4 + after * 0.32), calm ? 0.05 : 0.07 * hit);
       if (hit > 0) { this.ground!.geometry = this.dent!; this.ground!.scale.y = calm ? 1 : Math.max(0.01, slam(hit)); }
     } else if (star === 'hotdog') {
       // Straight past your nose, out of the picture, and back in to skid to a stop. It has not stopped shaking since.

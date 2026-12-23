@@ -19,9 +19,11 @@ tickets on side quests → take a road trip for blue ribbons, perks and a better
 - **A stop's own enemy,** about every 55 s once met: each hit pays like a can, beating it pays 12 hits or 8 s of helper
   income, whichever is more. None in the backyard, so the first run is untouched.
 - **Drill:** 12 + 22 × rank seconds of helper income, less when stale. **Quest:** up to 240 seconds of it, by score.
-- **Live race:** costs a ticket. Winning is worth about 360 s of all income, losing 60 s of helpers, so 210 s on average against a quest's 240 at best. Not in the simulation.
+- **Live race:** costs a ticket; a win is 2x all tin for an hour, added to what is left. **Quest race:** free, 1.5x for an hour. Losing pays 60 s of helpers. Not in the simulation, so a regular racer is up to 3x ahead of these tables.
+- **Locations:** 2 / 4 / 8 / 16 / 32x, opening at 0 / 3 / 100 / 1,500 / 8,000 ribbons ever won. Helper rates and gun values were halved so that the backyard's 2x plays as it did before.
+- **Boss:** a win pays 400 s of helper income (or 150 hits), +10% ribbons this trip (5 at most) and +20% all tin for good, once per boss. A loss takes the smaller of 10% of the tin and 90 s of helpers, given back on the next win.
 - **Round of the day:** the first finish pays a ticket and 40 + 20 × rank seconds of helper income. Not in the simulation: it is one drill's worth a day.
-- **Ribbons:** 3 × (tin this trip / 17 B)^0.22, offered from 5. They multiply tin by (1 + 0.05 × ribbons ever)^0.55.
+- **Ribbons:** 3 × (tin this trip / 40 B)^0.22, offered from 5. They multiply tin by (1 + 0.05 × ribbons ever)^0.55.
 - **Precision softening** (`precisionSoft`) is switched off.
 
 | Target | Arrives at (lifetime tin) | Level 2 costs | Cost per level | Top |
@@ -64,17 +66,17 @@ Casual, first 15 minutes: 15 yard levels, never more than 2m13 without a yard or
 
 | Measure | Target | Idler | **Casual** | Sharp |
 |---|---|---|---|---|
-| First ribbon offered | just before trip | 2h33 | **1h08** | 34 min |
-| First trip (6 ribbons) | about 1h20 | 3h02 | **1h17** | 39 min |
-| Later trips to 10 h, median (min) | 40–60 | 86 | **46** | 19 |
-| Rebuild time ÷ previous run | well under 1 | 0.63 | **0.36** | 0.34 |
-| Old Quarry | 3–5 h | 11h09 | **4h14** | 1h53 |
-| Boardwalk | 7–10 h | not in 16 h | **8h04** | 3h31 |
-| Moon | 12–17 h | not in 16 h | **15h30** | 8h00 |
-| Active ÷ idle at 0.5 / 3 / 10 h | sharp ≤ 20× (25× at one point) | 2.0 / 1.3 / 1.6 | **5.4 / 3.1 / 3.8** | 6.4 / 22 / 13 |
+| First ribbon offered | just before trip | 2h12 | **57 min** | 30 min |
+| First trip (6 ribbons) | about 1h | 2h25 | **1h04** | 35 min |
+| Later trips to 10 h, median (min) | 20–40 | 79 | **29** | 13 |
+| Rebuild time ÷ previous run | well under 1 | 0.54 | **0.46** | 0.46 |
+| Old Quarry | 3–5 h | 10h49 | **3h58** | 1h55 |
+| Boardwalk | 6–10 h | 16h36 | **7h09** | 3h01 |
+| Moon | 12–17 h | not in 18 h | **13h44** | 8h47 |
+| Active ÷ idle at 0.5 / 3 / 10 h | sharp ≤ 20× (25× at one point) | 3.2 / 2.1 / 2.5 | **6.7 / 8.5 / 3.9** | 9.0 / 8.3 / 12 |
 
-**Casual income, first 10 h:** helpers 25% plus Flow's lift on them 22%, drills 21%, quests 11%, yard shooting and
-balloons 15%, golden 4%.
+**Casual income, first 10 h:** helpers 25% plus Flow's lift on them 19%, drills 21%, quests 11%, yard shooting and
+balloons 14%, bosses 5%, golden 4%.
 
 **Quick Hands** is a comfort: once bought, pressing B stays within 3% of careful shopping.
 
