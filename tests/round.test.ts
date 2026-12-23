@@ -84,7 +84,7 @@ describe('play counts', () => {
     const g = make(), a = mark(g.s); expect(passed(a, a)).toEqual([]);
     g.s.stats.seenSec = 301; g.s.helpers.kid = 1; g.s.daily.days = 1; g.s.name = 'Sam'; const b = mark(g.s);
     expect(passed(a, b)).toEqual(['stayed-01-min', 'stayed-05-min', 'first-helper', 'daily-round']); expect(passed(b, mark(g.s))).toEqual([]);
-    const u = new URL(countUrl('test', 'first-helper', true)); expect(u.origin).toBe('https://test.goatcounter.com'); expect([...u.searchParams.keys()].sort()).toEqual(['e', 'p', 'rnd', 't']);
+    const u = new URL(countUrl('test', 'first-helper', true)); expect(u.origin).toBe('https://test.goatcounter.com'); expect([...u.searchParams.keys()].sort()).toEqual(['e', 'p', 'rnd', 't']); expect(new URL(countUrl('test', '/plink', false, '', 390)).searchParams.get('s')).toBe('390');
   });
   it('has a site code that is only a code', () => { expect(COUNT_SITE).toMatch(/^[a-z0-9-]*$/); });
 });

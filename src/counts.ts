@@ -30,8 +30,8 @@ export function passed(a: Mark, b: Mark): string[] {
   if (!a.bosses && b.bosses) out.push('first-boss-beaten');
   return out;
 }
-export const countUrl = (site: string, path: string, event: boolean, from = ''): string =>
-  `https://${site}.goatcounter.com/count?${new URLSearchParams({ p: path, t: path, ...(event ? { e: 'true' } : {}), ...(from ? { r: from } : {}), rnd: Math.random().toString(36).slice(2, 7) })}`;
+export const countUrl = (site: string, path: string, event: boolean, from = '', width = 0): string =>
+  `https://${site}.goatcounter.com/count?${new URLSearchParams({ p: path, t: path, ...(event ? { e: 'true' } : {}), ...(from ? { r: from } : {}), ...(width > 0 ? { s: String(Math.round(width)) } : {}), rnd: Math.random().toString(36).slice(2, 7) })}`;
 
 type Nav = Navigator & { globalPrivacyControl?: boolean };
 export const countable = (): boolean => COUNT_SITE !== '' && atHome(location.hostname) && !navigator.webdriver;
@@ -41,7 +41,7 @@ export function createCounts(state: () => GameState) {
   let was = mark(state());
   const send = (path: string, event = true, from = ''): void => {
     if (!countable() || refused() || !state().settings.counts) return;
-    try { const url = countUrl(COUNT_SITE, path, event, from); if (!navigator.sendBeacon?.(url)) new Image().src = url; } catch { /* blocked: fine */ }
+    try { const url = countUrl(COUNT_SITE, path, event, from, screen.width); if (!navigator.sendBeacon?.(url)) new Image().src = url; } catch { /* blocked: fine */ }
   };
   return {
     send,

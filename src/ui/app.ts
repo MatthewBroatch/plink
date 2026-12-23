@@ -554,7 +554,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
       pick('set-fps', 'Frame rate', [['off', 'Hidden'], ['on', 'Shown']], () => (st.showFps ? 'on' : 'off'), (m) => { st.showFps = m === 'on'; }),
       pick<Settings['notation']>('set-n', 'Numbers', [['suffix', '1.23M'], ['scientific', '1.23e6']], () => st.notation, (n) => { st.notation = n; }),
       COUNT_SITE !== '' && pick('set-counts', 'Play counts', [['on', 'Shared'], ['off', 'Off']], () => (st.counts ? 'on' : 'off'), (m) => { st.counts = m === 'on'; }),
-      COUNT_SITE !== '' && h('p.note', null, 'Adds you to anonymous totals, such as how many people reach their first drill, so we know what to improve. It notes your browser, rough location and the site you came from. No cookies, no names, nothing that follows you.' + (refused() ? ' Your browser asks sites not to track you, so nothing is sent either way.' : '')),
+      COUNT_SITE !== '' && h('p.note', null, 'Adds you to anonymous totals, such as how many people reach their first drill, so we know what to improve. It notes your browser, screen width, rough location and the site you came from. No cookies, no names, nothing that follows you.' + (refused() ? ' Your browser asks sites not to track you, so nothing is sent either way.' : '')),
       h('h2', null, 'Your save'), code,
       h('div.btns.left', null,
         h('button.quiet', { id: 'export', onclick: () => { code.value = exportCode(s()); code.select(); navigator.clipboard?.writeText(code.value).then(() => { note.textContent = 'Copied. Keep it somewhere safe.'; }, () => { note.textContent = 'Here it is. Copy it from the box.'; }); } }, 'Copy save code'),

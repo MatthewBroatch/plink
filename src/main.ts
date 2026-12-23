@@ -35,7 +35,10 @@ function load(handed: unknown): GameState {
   const moved = movedIn(location.hash);
   if (moved) {
     history.replaceState(null, '', location.pathname + location.search + moved.rest);
-    if (mayMoveIn(got ? best.stats.seenSec : null)) try { best = importCode(moved.code, now); got = true; } catch { /* broken on the way: it is still at the old address */ }
+    try {
+      const there = importCode(moved.code, now), ok = mayMoveIn(got ? best.stats.seenSec : null, there.stats.seenSec);
+      if (ok === 'yes' || (ok === 'ask' && confirm(`PLINK has moved, and a longer game came with you: ${fmt(there.lifeTin)} tin ever, against ${fmt(best.lifeTin)} here. Use it instead of the one here?`))) { best = there; got = true; }
+    } catch { /* broken on the way: it is still at the old address */ }
   }
   if (!got) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) best.settings.reducedMotion = true;

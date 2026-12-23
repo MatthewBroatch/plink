@@ -46,6 +46,6 @@ describe('moving house', () => {
     const g = make(), m = movedIn(`#move=${exportCode(g.s)}~vs=abc-1`)!; expect(m.rest).toBe('#vs=abc-1'); expect(importCode(m.code, 0).helpers.kid).toBe(20); expect(movedIn(`#move=${exportCode(g.s)}`)!.rest).toBe('');
     expect(movedIn('#live=abc')).toBe(null); expect(movedIn('#move=<script>')).toBe(null);
   });
-  it('never replaces a game that is under way', () => { expect(mayMoveIn(null)).toBe(true); expect(mayMoveIn(20)).toBe(true); expect(mayMoveIn(4000)).toBe(false); });
+  it('never replaces a game that is under way without asking', () => { expect(mayMoveIn(null, 9)).toBe('yes'); expect(mayMoveIn(20, 9000)).toBe('yes'); expect(mayMoveIn(200, 100)).toBe('no'); expect(mayMoveIn(4000, 9000)).toBe('ask'); expect(mayMoveIn(4000, 900)).toBe('no'); });
   it('knows home from a copy', () => { expect(atHome('plink-game.pages.dev')).toBe(true); expect(atHome('localhost')).toBe(false); expect(atHome('plink-game.pages.dev.evil.test')).toBe(false); });
 });

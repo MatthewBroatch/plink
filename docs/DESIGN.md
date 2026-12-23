@@ -93,12 +93,12 @@ then each look stays for at least two levels.
 - Every win on a trip and every further stop makes the next one harder (`terms(level)`, level 0 to 5). A steady beginner should win the first.
 
 ## Address
-- The game is moving to `HOST` in `src/site.ts`, an address with nobody's name in it. Browsers keep saves by address, so `forward/index.html` goes up at the old one:
-  it sends players on with their save after the # (`#move=`), which no server sees. A save only moves in where hardly anything has been played.
+- The game lives at `HOST` in `src/site.ts`, a Cloudflare Pages site called `plink-game`. Browsers keep saves by address, so `forward/index.html` is what the old address
+  (the `gh-pages` branch) serves: it sends players on with their save after the # (`#move=`), which no server sees. To update the game: `npx vite build`, then, from a folder without a `wrangler.jsonc`, `wrangler pages deploy <repo>/dist --project-name plink-game --branch main`. A save only moves in where hardly anything has been played.
 
 ## Play counts
 - `src/counts.ts` sends one tiny request per step to GoatCounter: opened, minutes played, first helper, drill, side quest and trip, daily
-  round, challenges. No cookies, no ids, no names. Only sent from the real page. Totals: plink-game.goatcounter.com.
+  round, challenges, races, bosses, with the screen's width. No cookies, no ids, no names. Only sent from the real page. Totals: plink-game.goatcounter.com.
 - Off by the switch in Settings, or when the browser sends Global Privacy Control or Do Not Track. Players are told once.
 
 ## Look

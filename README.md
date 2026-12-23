@@ -12,6 +12,6 @@ npm run build   # one self-contained dist/index.html
 How it is designed: [docs/DESIGN.md](docs/DESIGN.md). The numbers: [docs/ECONOMY.md](docs/ECONOMY.md).
 
 ## Where it stands (23 December 2026)
-Everything plays, all tests pass, and the first balance pass is finished. Play it at https://matthewbroatch.github.io/plink/
+Everything plays, all tests pass, and the first balance pass is finished. Play it at https://plink-game.pages.dev/
 
 Still to check by hand: mouse capture with the new controls, how the new sounds come across, and touch on a real phone.
