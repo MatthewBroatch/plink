@@ -80,7 +80,7 @@ then each look stays for at least two levels.
 - Strangers see names the server deals out, never typed ones. Typed names only cross between friends with the same invite link.
 - `server/` is a Cloudflare Worker with one Durable Object. Its rules are in `src/live/arcade.ts`, tested without Cloudflare. It keeps nothing: what it knows lives
   on the connection. Scores come from the players, so a cheat can win; the prize only touches their opponent's pride and a save they could edit anyway.
-- `LIVE_URL` in `src/live/client.ts` switches it on. Local: `npm run dev` in `server/`, then the game's own dev server. Bump `LIVE_V` when a race would play differently.
+- It runs at `LIVE_URL` (`src/live/client.ts`); empty switches live races off. To update it: `npx wrangler login`, then `npm run deploy` in `server/`, before the game when `LIVE_V` changes. Local: `npm run dev` in `server/`, then the game's own dev server. Bump `LIVE_V` when a race would play differently.
 
 ## Play counts
 - `src/counts.ts` sends one tiny request per step to GoatCounter: opened, minutes played, first helper, drill, side quest and trip, daily

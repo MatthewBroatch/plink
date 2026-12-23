@@ -1,7 +1,7 @@
 import { LIVE_V, RACE_LIMIT, READY_SECONDS, type ToClient, type ToServer } from './protocol';
 
 /** Where the matchmaking server is. Empty: no live races, and nothing about them is shown. */
-export const LIVE_URL: string = '';
+export const LIVE_URL: string = 'wss://plink-live.plink-live.workers.dev/live';
 const url = (): string => (import.meta.env.DEV ? 'ws://localhost:8787/live' : LIVE_URL);
 export const liveOn = (): boolean => url() !== '' && typeof WebSocket === 'function';
 
