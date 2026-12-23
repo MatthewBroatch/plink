@@ -83,7 +83,8 @@ export function nextUp(g: Game): { name: string; have: number; need: number; at:
 export const gateProgress = (have: number, need: number, from = 1) => Math.max(0, Math.min(1, Math.log(Math.max(have, from) / from) / Math.log(need / from)));
 
 /** One-line lessons shown once, in passing. They never stop play. */
-const fps = (g: Game) => g.s.settings.aimMode === 'fps';
+/** Playing with a captured mouse, so keys are the way to the shop. Never on a phone. */
+const fps = (g: Game) => g.s.settings.aimMode === 'fps' && !(typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches);
 export const TIPS: { id: string; when(g: Game): boolean; text(g: Game): string }[] = [
   { id: 'tip-shop', when: (g) => g.s.tin >= g.rigCost() && g.s.rig === 0 && !g.s.prestiges, text: (g) => fps(g) ? 'You can afford something better than a twig. Press E for the shop.' : 'You can afford something better than a twig. It is in the shop.' },
   { id: 'tip-helpers', when: (g) => g.helpersOpen() && g.owned('kid') === 0 && !g.s.prestiges, text: () => 'The kid next door saw that and wants a job. Look under Helpers in the shop.' },

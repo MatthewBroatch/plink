@@ -22,6 +22,7 @@ const YAW = 48 * DEG, PITCH_UP = 34 * DEG, PITCH_DOWN = -24 * DEG;
 const SCALE = [0, 2, 4, 7, 9];
 const climb = (n: number): number => { const k = n <= 10 ? n : 8 + (n % 3); return 2 ** ((12 * Math.floor(k / 5) + SCALE[k % 5]!) / 12); };
 
+const MOVING: ReadonlySet<string> = new Set(['duck', 'balloon', 'golden', 'coin']);
 export class Range implements RangeHandle, Stage {
   readonly hud: Hud; readonly targets: Targets;
   private renderer: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
@@ -35,7 +36,9 @@ export class Range implements RangeHandle, Stage {
   private raf = 0; private last = 0; private time = 0; private paused = false; private dead = false; private stopFx = 0; private flowFov = 0; private quietAt = 0;
   // Aim. Cursor mode works in pixels, FPS mode in angles.
   private px = 0; private py = 0; private yaw = 0; private pitch = TILT; private locked = false; private fallback = false; private lockFails = 0; private asking = false; private everLocked = false; private promised = false; private letting = false; private retry = 0;
-  private held = false; private holdAt = 0; private holdTrack = false; private touch = false; private pointer = -1;
+  private held = false; private holdAt = 0; private holdTrack = false; private touch = typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches; private pointer = -1;
+  /** Touch: how far the crosshair sits from the finger while it holds a balloon. */
+  private offX = 0; private offY = 0; private latched = false;
   private streak = 0; private streakAt = 0; private looping = false;
   private tapT = 0; private windT = 0; private gustLeft = 0; private zoneId: ZoneId = 'backyard'; private scenery: Sight | null = null; private crew: Sight | null = null; private stand: Sight | null = null; private props: Props | null = null; private paint = new Uint8Array(PICKETS); private escape = new Escape(); private syrup!: Syrup; private guard = new Float32Array(4 * 32); private echoes: { t: number; f: () => void }[] = []; private th = 0.6;
   private golden: { t: Target | null; at: number; dur: number; dir: number; hop: number } | null = null;
@@ -165,7 +168,8 @@ export class Range implements RangeHandle, Stage {
   calm(): boolean { return this.api.settings().reducedMotion; }
 
   // ---------- Input ----------
-  private get fps(): boolean { return this.api.settings().aimMode === 'fps' && !this.fallback; }
+  /** A finger cannot be captured, so touch always aims where it points. */
+  private get fps(): boolean { return this.api.settings().aimMode === 'fps' && !this.fallback && !this.touch; }
   private listen(on: boolean): void {
     const c = this.canvas, f = on ? 'addEventListener' : 'removeEventListener';
     c[f]('pointerdown', this.down as EventListener); c[f]('pointermove', this.moveEv as EventListener); c[f]('pointerup', this.upEv as EventListener); c[f]('pointercancel', this.upEv as EventListener); c[f]('pointerleave', this.leaveEv as EventListener); c[f]('contextmenu', this.stopEv);
@@ -177,8 +181,17 @@ export class Range implements RangeHandle, Stage {
   private stamp(e: Event): number { const n = performance.now(); return Math.abs(n - e.timeStamp) < 500 ? e.timeStamp : n; }
   private place(e: PointerEvent): void {
     const r = this.canvas.getBoundingClientRect();
-    this.px = (e.clientX - r.left) * (this.w / (r.width || 1)); this.py = (e.clientY - r.top) * (this.h / (r.height || 1));
+    this.px = (e.clientX - r.left) * (this.w / (r.width || 1)) + this.offX; this.py = (e.clientY - r.top) * (this.h / (r.height || 1)) + this.offY;
     this.hud.at(this.px, this.py); this.hud.showCross(true);
+  }
+  /** A thumb on or just below a balloon takes hold of it, and stays out of the way. A target under the thumb is shot first; holding on still grabs. */
+  private latch(held: boolean): boolean {
+    const b = this.probe().find((p) => p.kind === 'balloon' && p.born && !p.down); if (!b || !this.mode.open) return false;
+    const dx = this.px - b.x, dy = this.py - b.y;
+    if (Math.abs(dx) > b.r + 50 || dy < -b.r - 15 || dy > b.r + 130) return false;
+    if (!held) { this.aim(); if (this.targets.pick(this.o, this.d, this.pad, (t) => t !== b.t)) return false; }
+    this.offX -= dx; this.offY -= dy; this.px = b.x; this.py = b.y; this.hud.at(this.px, this.py);
+    return (this.latched = true);
   }
   private moveEv = (e: PointerEvent): void => {
     if (this.paused || this.show) return;
@@ -194,9 +207,10 @@ export class Range implements RangeHandle, Stage {
     e.preventDefault();
     // During an entrance a click only ever moves it along. It may also win back a mouse that got away.
     if (this.show) { this.show.s.skip(); if (this.fps && !this.locked) this.askLock(); return; }
-    this.touch = e.pointerType === 'touch';
+    const was = this.fps; this.touch = e.pointerType === 'touch'; this.offX = this.offY = 0; this.latched = false;
+    if (was !== this.fps) this.modeChanged();
     if (this.fps) { if (!this.locked) { this.askLock(); return; } } else {
-      this.place(e);
+      this.place(e); if (this.touch) this.latch(false);
       try { this.canvas.setPointerCapture(e.pointerId); } catch { /* scripted events have no live pointer */ }
     }
     this.pointer = e.pointerId; this.held = true; this.holdAt = this.stamp(e); this.holdTrack = false;
@@ -265,11 +279,14 @@ export class Range implements RangeHandle, Stage {
   }
   aimAt(z: number): THREE.Vector3 { this.aim(); return new THREE.Vector3().copy(this.d).multiplyScalar(Math.min(60, (z - this.o.z) / Math.min(-0.05, this.d.z))).add(this.o); }
   private get pad(): number { return (this.touch ? 13 : 1) / this.focal; }
+  /** Extra room for a finger on anything that moves. */
+  private get loose(): number { return this.touch ? 26 / this.focal : this.pad; }
 
   private fire(now: number): void {
     if (!this.mode.open) return;
     this.aim();
-    const h = this.targets.pick(this.o, this.d, this.pad);
+    let h = this.targets.pick(this.o, this.d, this.pad);
+    if (!h && this.touch) h = this.targets.pick(this.o, this.d, this.loose, (t) => MOVING.has(t.kind));
     this.mode.shot();
     if (h?.target.kind === 'balloon') { this.squirt(h); return; }
     this.gun.shoot(); this.hud.kick(); this.gun.muzzle(this.v);
@@ -531,7 +548,8 @@ export class Range implements RangeHandle, Stage {
     const b = this.targets.live.find((t) => t.kind === 'balloon');
     this.tapT -= dt;
     if (b && this.held && this.mode.open) {
-      const h = this.targets.pick(this.o, this.d, this.pad, (t) => t === b);
+      if (this.touch && !this.latched && performance.now() - this.holdAt > 200 && this.latch(true)) { this.holdTrack = true; this.aim(); }
+      const h = this.targets.pick(this.o, this.d, this.loose, (t) => t === b);
       // A slow click on a can must not turn into a squirt: the hose needs the balloon, or a clear hold.
       if (this.holdTrack || h || performance.now() - this.holdAt > 350) {
         wet = this.holdTrack = true;

@@ -32,7 +32,7 @@ class Leaves implements Game {
   private gx = 0; private gy = 0; private dir = -Math.PI / 2; private tdir = -Math.PI / 2; private px = 0; private py = 0; private power = 0;
   private gustIn = 9; private gust = 0; private gustA = 0; private gustLen = 1; private gustWarn = 0;
   private onTarp = 0; private onBin = 0; private wilted = 0; private wakes = 0; private streak = 0; private lastCap = 0; private quiet = 0;
-  private reach: number; private spread: number; private force: number; private hush: number; private pull: number;
+  private reach: number; private spread: number; private push: number; private hush: number; private pull: number;
   private laid = false; private t = 0; private rustleT = 0;
 
   constructor(private env: Env) {
@@ -40,7 +40,7 @@ class Leaves implements Game {
     this.n = env.low ? 240 : 340;
     this.reach = 270 + m;
     this.spread = 0.34 + m * 0.002 + (m >= 5 ? 0.06 : 0);
-    this.force = 500 + m;
+    this.push = 500 + m;
     // The jet draws its edges inward. Better nozzles do it more, which keeps a drift together.
     this.pull = 0.17 + m * 0.003 + (m >= 5 ? 0.08 : 0);
     this.hush = (m >= 15 ? 0.5 : 1) * (1 - m * 0.008);
@@ -119,6 +119,16 @@ class Leaves implements Game {
       // Bury it: a few leaves from the loose scatter go right on top.
       for (let q = 0; q < 9; q++) place(this.n - 1 - (i * 9 + q), f.x + rand(-13, 13), f.y + rand(-13, 13));
     }
+  }
+
+  /** Gentler on touch, where every new touch starts out well aimed. Keeps scores level with a mouse. */
+  private get force() { return this.push * (this.env.ptr.touch ? 0.75 : 1); }
+  /** A fresh touch starts out blowing toward the nearer of tarp and compost, not wherever the last touch happened to be. */
+  down(x: number, y: number, touch: boolean) {
+    if (!touch) return;
+    const px = x / this.k, py = y / this.k, far = (o: { x: number; y: number }) => Math.hypot(o.x - px, o.y - py), to = far(this.bin) < far(this.tarp) * 0.6 ? this.bin : this.tarp;
+    // Only roughly: the rest is still up to the thumb.
+    this.dir = this.tdir = Math.atan2(to.y - py, to.x - px) + rand(-0.38, 0.38); this.gx = px - Math.cos(this.dir) * 46; this.gy = py - Math.sin(this.dir) * 46;
   }
 
   // ---------- Update ----------
@@ -515,7 +525,7 @@ function drawFindArt(g: G, id: string, r: number) {
 export const leaves: QuestModule = {
   id: 'leaves',
   mount: (host, ctx) => mountGame(host, ctx, {
-    title: 'Leaf Blower', seconds: 65, touchLift: 46,
+    title: 'Leaf Blower', seconds: 65, touchLift: 70,
     line: 'Hold to blow. Herd the leaves onto the tarp or into the compost. Spare the flowers and let the cat sleep.',
     toys: ['wide nozzle', 'bigger tarp', 'soft muffler', 'double-value compost'],
   }, (env) => new Leaves(env)),

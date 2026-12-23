@@ -37,12 +37,16 @@ export interface Game {
   hud(): { left: HudCell; right: HudCell };
   down?(x: number, y: number, touch: boolean): void;
   up?(cancelled: boolean): void;
+  /** Touch only. While true, dragging anywhere steers the aim from where it is, so the finger never covers it. */
+  drag?(): boolean;
   result(): QuestResult;
   dispose?(): void;
   /** Dev harness only: what a scripted player can see. */
   probe?(): unknown;
 }
 
+/** Aim pixels per finger pixel while dragging. */
+export const DRAG = 1.3;
 /** Hooks for src/quests/dev.html. Untouched in the real game. */
 export const questDebug = {
   manual: false, speed: 1, stages: 0, frames: 0,
@@ -207,12 +211,16 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
 
   // ---------- Input ----------
   const ac = new AbortController(), on = { signal: ac.signal } as const;
-  let active = -1;
+  let active = -1, fx = 0, fy = 0;
   const place = (e: PointerEvent) => {
     const b = canvas.getBoundingClientRect(), touch = e.pointerType === 'touch';
     ptr.touch = touch; ptr.seen = true;
-    ptr.x = clamp((e.clientX - b.left) * (view.w / (b.width || 1)), 0, view.w);
-    ptr.y = clamp((e.clientY - b.top) * (view.h / (b.height || 1)) - (touch ? spec.touchLift ?? 0 : 0), 0, view.h);
+    const x = (e.clientX - b.left) * (view.w / (b.width || 1)), y = (e.clientY - b.top) * (view.h / (b.height || 1));
+    if (touch && game.drag?.()) {
+      // A new touch only takes hold; moving it moves the aim, a little faster than the finger.
+      if (e.type !== 'pointerdown') { ptr.x = clamp(ptr.x + (x - fx) * DRAG, 0, view.w); ptr.y = clamp(ptr.y + (y - fy) * DRAG, 0, view.h); }
+    } else { ptr.x = clamp(x, 0, view.w); ptr.y = clamp(y - (touch ? spec.touchLift ?? 0 : 0), 0, view.h); }
+    fx = x; fy = y;
   };
   const release = (cancelled: boolean) => {
     active = -1;

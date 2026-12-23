@@ -207,7 +207,7 @@ class Fishing implements Game {
     for (const f of this.fish) {
       if (f.flee > 0 || f.fade < 0.6) continue;
       const m = this.mouth(f), s = this.sc(f.v), d = Math.hypot(b.x - m.x, (b.y - m.y) / 0.62) / s;
-      if (d < this.biteR && d < bd) { bd = d; best = f; }
+      if (d < this.biteR * (this.env.ptr.touch ? 1.15 : 1) && d < bd) { bd = d; best = f; }
     }
     if (!best) return;
     this.hook = best; this.mode = 'fight'; this.hooked++;
@@ -268,7 +268,7 @@ class Fishing implements Game {
     const R = this.ringR(), off = Math.hypot(ptr.x - this.sx(f.x), ptr.y - this.sy(f.v)), on = off < R, hold = ptr.down && env.playing;
     if (on) this.onT += dt; else this.offT += dt;
     let reel = 0;
-    if (hold && surging) this.tension += dt * 1.35 * this.snapK;
+    if (hold && surging) this.tension += dt * (ptr.touch ? 1.05 : 1.35) * this.snapK;
     else if (hold && on) { reel = lerp(1.2, 0.85, off / R); this.tension += (0.42 - this.tension) * damp(2.2, dt); }
     else if (hold) this.tension += dt * 0.62 * this.snapK;
     else this.tension -= dt * 1.1;
@@ -282,7 +282,7 @@ class Fishing implements Game {
     this.prog = Math.max(-0.12, this.prog);
     if (this.prog >= 1) this.land();
   }
-  private ringR() { return (38 + this.env.mastery * 0.4) * Math.max(0.8, this.v.u); }
+  private ringR() { return (38 + this.env.mastery * 0.4) * Math.max(0.8, this.v.u) * (this.env.ptr.touch ? 1.3 : 1); }
   private lose(snap: boolean) {
     const f = this.hook!, x = this.sx(f.x), y = this.sy(f.v);
     if (snap) { this.snaps++; this.env.ctx.sfx.play('snap'); this.env.shake(7); this.env.floats.add(x, y - 24, 'Snap!', C.tomato, 32); this.cool = 0.9; }
@@ -304,6 +304,8 @@ class Fishing implements Game {
     const n = this.env.still ? 5 : 14;
     for (let i = 0; i < n; i++) this.env.fx.add(x, y, rand(-110, 110) * s, rand(-260, -80) * s, rand(0.35, 0.65), rand(1.6, 3.4) * s, pick(['#fff4d8', '#ffdca0', '#d9efe6']), 0, 620 * s, 0.4);
   }
+  /** A hooked fish is followed by dragging anywhere, so the thumb never hides it and letting go never loses the spot. */
+  drag() { return this.mode === 'fight'; }
   private say(s: string) { this.msg = s; this.msgT = 1.3; }
 
   down(x: number, y: number) {
@@ -579,7 +581,7 @@ class Fishing implements Game {
       if (tn > 0.02) arc(a0, lerp(a0, a1, tn), r2, tc, wide);
       if (this.prog > 0.01) arc(lerp(b0, b1, clamp(this.prog)), b0, r2, C.white, wide);
       const below = y + r2 + 24 < this.v.h - 8 ? y + r2 + 22 : y - r2 - 22;
-      const tip = danger ? 'Let go!' : !ptr.down ? 'Hold to reel' : !on ? 'Stay on the fish' : '';
+      const tip = danger ? 'Let go!' : !ptr.down ? (ptr.touch ? 'Hold and drag anywhere' : 'Hold to reel') : !on ? 'Stay on the fish' : '';
       if (tip) { g.font = sign(danger ? 21 : 16); g.lineJoin = 'round'; g.lineWidth = 5; g.strokeStyle = 'rgba(10,18,44,.8)'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.strokeText(tip, x, below); g.fillStyle = danger ? '#ff8d78' : C.white; g.fillText(tip, x, below); }
       return;
     }
