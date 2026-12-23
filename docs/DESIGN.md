@@ -65,6 +65,19 @@ Boardwalk: a seagull with your coin. Moon: a gnome who keeps whatever push a sho
 **The gun** starts as a twig and changes its look at the levels in `src/content/gun.ts`: the first level swaps the twig,
 then each look stays for at least two levels.
 
+## The round of the day
+- One minute, a drill and a twist, the same for everyone. The date alone decides all of it (`src/core/round.ts`), so there is no server.
+- In a round every kind of target has its own seeded sequence, measured from the last target and not from the crosshair. Phones have a
+  narrower field, so positions are squeezed there. In Full Yard, cans also depend on which posts are free, so they can differ.
+- Unlimited goes, best one counts, the first finish of the day pays. Days played only ever go up: nothing is lost by missing one.
+- A challenge link holds the day, a name and the score every two seconds, after the #, which browsers do not send to a server. Links
+  are untrusted: anything not whole and sensible is refused. Someone determined can forge one. Beating a friend is counted, never paid.
+
+## Play counts
+- `src/counts.ts` sends one tiny request per step to GoatCounter: opened, minutes played, first helper, drill, side quest and trip, daily
+  round, challenges. No cookies, no ids, no names. Dormant until `COUNT_SITE` is filled in, and only on the real page.
+- Off by the switch in Settings, or when the browser sends Global Privacy Control or Do Not Track. Players are told once.
+
 ## Look
 Low-poly, flat-shaded, sunlit; long soft shadows, chunky toy shapes. UI is **vitreous enamel signage**: cobalt plates
 with a white inset rule, tomato red for the main action, mustard for tin. Bowlby One for signs and figures, Figtree
@@ -81,7 +94,7 @@ for text. No neon, no glassmorphism, no emoji icons, no tracked capitals.
 
 ## Technical rules
 - TypeScript, strict, no framework. Three.js for the range. No assets: geometry, textures and sound are made in code.
-- The build is one HTML file that runs in a sandboxed iframe: no network, no `alert`, pointer lock may be refused.
+- The build is one HTML file that must also run in a sandboxed iframe: nothing may depend on the network, no `alert`, pointer lock may be refused.
 - `src/core` is pure (no DOM, no Date.now, no Math.random except through injected `now`/`rng`) and tested.
 - 60 fps on a laptop iGPU. No allocation in hot loops where easy to avoid; dispose what you create.
 - Mouse first; touch and trackpad must work in cursor mode.

@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { LocalId } from '../content/locals';
+import { TRACE_LEN, TRACE_STEP, deal, ghostAt } from '../core/round';
 import type { DrillDef, DrillResult, GoldenReward, RangeApi, YardPlan } from '../core/types';
 import { BOOTH_Z, SHELF_Y, WING, gridX } from './booth';
 import type { Fx } from './fx';
@@ -62,8 +63,10 @@ export interface Mode {
   release(): void;
   end(): void;
 }
-const pick = <T>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)]!;
-const rand = (a: number, b: number): number => a + Math.random() * (b - a);
+/** Where chance comes from. Math.random, except while a round of the day is placing something. */
+let roll: () => number = Math.random;
+const pick = <T>(a: readonly T[]): T => a[Math.floor(roll() * a.length)]!;
+const rand = (a: number, b: number): number => a + roll() * (b - a);
 
 class Later {
   private q: { t: number; f: () => void }[] = [];
@@ -77,7 +80,7 @@ function placeCan(s: Stage): Target {
   const X = s.spread(), cans = s.targets.live.filter((t) => t.kind === 'can');
   const coins = s.targets.live.filter((t) => t.kind === 'coin').map((t) => t.mesh.position);
   const posts = POSTS.filter((p) => Math.abs(p.x) < X * 1.12 && !coins.some((c) => Math.abs((c.x * p.z) / c.z - p.x) < 0.55) && !cans.some((c) => c.mesh.position.z < RAIL_Z - 0.5 && Math.sign(c.mesh.position.x) === Math.sign(p.x)));
-  if (posts.length && Math.random() < 0.3) { const p = pick(posts); return s.targets.spawn('can', p.x, p.y, p.z); }
+  if (posts.length && roll() < 0.3) { const p = pick(posts); return s.targets.spawn('can', p.x, p.y, p.z); }
   let bx = 0, bd = -1;
   for (let i = 0; i < 14; i++) {
     const x = rand(-X, X), d = Math.min(9, ...cans.filter((c) => c.mesh.position.z > RAIL_Z - 0.5).map((c) => Math.abs(c.mesh.position.x - x)), ...coins.filter((c) => 1.7 + ((c.y - 1.7) * RAIL_Z) / c.z < 2.1).map((c) => Math.abs((c.x * RAIL_Z) / c.z - x) * 1.7));
@@ -98,7 +101,7 @@ function placePlate(s: Stage, at?: number): Target {
   return p;
 }
 function placeBalloon(s: Stage, speed: number): Target {
-  const X = s.spread() * 1.15, w = new Wander(rand(-X * 0.8, X * 0.8), 2.6, Math.random);
+  const X = s.spread() * 1.15, w = new Wander(rand(-X * 0.8, X * 0.8), 2.6, roll);
   return s.targets.spawn('balloon', w.x, w.y, -12.8, {
     scale: 1.15, pop: 0.25,
     move: (t, dt) => { w.step(dt, speed, { x: X, y0: 2.5, y1: 4.5 }); t.mesh.position.set(w.x, w.y, -12.8); t.mesh.rotation.z = -w.vx * 0.09; },
@@ -326,11 +329,25 @@ export class Drill implements Mode {
   private react: number[] = []; private onTime = 0; private run = 0; private lastRow = -1; private lastKill = 0;
   private later = new Later(); private r: Region; private delays: number[] = []; private wait = -1; private up: Target | null = null; private acc = 0; private grid: { x: number; y: number }[] = [];
   private done = false;
+  private trace: number[] = []; private dealt: Record<string, number> = {}; private size: number; private from: { x: number; y: number } | null = null;
 
   constructor(private s: Stage, readonly def: DrillDef) {
+    const tw = def.round?.twist.id; this.size = tw === 'small' ? 0.72 : tw === 'big' ? 1.3 : 1;
     this.r = s.region();
     for (const y of SHELF_Y) for (const x of gridX(this.r)) this.grid.push({ x, y });
   }
+  /** In a round, the nth thing of its kind is the same for everyone, whatever order the others fall in. Otherwise it is plain luck. */
+  private luck<T>(kind: 'can' | 'plate' | 'cap' | 'balloon' | 'duck' | 'wait' | 'spot', f: () => T): T {
+    const r = this.def.round; if (!r) return f();
+    const n = (this.dealt[kind] = (this.dealt[kind] ?? 0) + 1); roll = deal(r.seed ^ (kind.charCodeAt(0) * 65537 + kind.length * 257 + kind.charCodeAt(2)), n); try { return f(); } finally { roll = Math.random; }
+  }
+  /** What a hit is worth after the twist. */
+  private twist(pts: number): number {
+    const tw = this.def.round?.twist.id;
+    return Math.round(pts * (tw === 'finale' && this.def.seconds - this.t <= 15 ? 2 : tw === 'streak' ? 1 + Math.min(1, (this.streak - 1) * 0.05) : tw === 'gold' && this.hits % 8 === 0 ? 4 : 1));
+  }
+  /** Notes the score as it goes, for the next person to race against. */
+  private note(): void { while (this.trace.length < TRACE_LEN && this.t >= (this.trace.length + 1) * TRACE_STEP) this.trace.push(this.score); }
   get open(): boolean { return this.phase === 'run' && !this.waiting; }
   get booth(): boolean { return this.def.id !== 'balloon' && this.def.id !== 'fullyard'; }
 
@@ -350,17 +367,19 @@ export class Drill implements Mode {
       if (this.clock <= 0 && !this.done) {
         this.done = true;
         const m = [...this.react].sort((a, b) => a - b), k = m.length >> 1, mid = m.length ? (m.length % 2 ? m[k]! : (m[k - 1]! + m[k]!) / 2) : null, id = this.def.id;
-        s.finished({ id, score: this.score, accuracy: this.accuracy() ?? 0, hits: this.hits, shots: this.shots, reactionMs: id === 'quickdraw' || id === 'caps' ? mid : null, bestStreak: id === 'balloon' ? Math.round(this.best) : this.best });
+        s.finished({ id, score: this.score, accuracy: this.accuracy() ?? 0, hits: this.hits, shots: this.shots, reactionMs: id === 'quickdraw' || id === 'caps' ? mid : null, bestStreak: id === 'balloon' ? Math.round(this.best) : this.best, ...(this.def.round ? { trace: this.trace } : {}) });
       }
       return;
     }
     if (this.waiting) return;
-    this.t += dt; this.later.step(dt);
+    const was = this.t; this.t += dt; this.later.step(dt);
+    if (this.def.round?.twist.id === 'finale' && was < this.def.seconds - 15 && this.t >= this.def.seconds - 15) { s.hud.notice('Double points!', 2.5); s.api.sfx.play('golden', { volume: 0.5, pitch: 1.3 }); }
     if (this.def.id === 'quickdraw') this.quick(dt);
     if (this.t >= this.def.seconds) {
+      this.t = this.def.seconds; this.note(); if (this.trace.length) this.trace[this.trace.length - 1] = this.score;
       this.phase = 'over'; this.clock = 1.0; this.later.clear(); s.hud.hold(0); s.targets.clear((t) => t.kind === 'golden');
       s.hud.banner('Time!', '', calm); s.api.sfx.play('drillEnd');
-    }
+    } else this.note();
     this.plate();
   }
   private hint(): string {
@@ -373,48 +392,56 @@ export class Drill implements Mode {
   private plate(): void {
     const b = this.def.id === 'balloon';
     this.s.hud.drill({ def: this.def, left: this.def.seconds - this.t, score: this.score, acc: this.accuracy(), streak: b ? `${this.run.toFixed(1)}` : String(this.streak), streakLabel: b ? 'held (s)' : 'streak' });
+    const g = this.def.round?.ghost; this.s.hud.race(g ? { name: g.name, them: ghostAt(g.trace, this.t), you: this.score, end: Math.max(g.trace.at(-1)!, this.score, 1) } : null);
   }
   private add(n: number): void { this.score = Math.max(0, this.score + n); }
 
   private begin(): void {
-    const s = this.s, r = this.r;
+    const s = this.s, r = this.r, k = this.size;
     switch (this.def.id) {
       case 'sixpack': for (let i = 0; i < SIX.up; i++) this.six(); break;
       case 'caps': this.cap(); break;
       case 'balloon': {
-        const w = new Wander(0, (r.y0 + r.y1) / 2, Math.random);
-        s.targets.spawn('balloon', w.x, w.y, BOOTH_Z, { scale: BALLOON.r / 0.5, pop: 0.2, move: (t, dt) => { w.step(dt, balloonSpeed(clamp(this.t / this.def.seconds, 0, 1)), r); t.mesh.position.set(w.x, w.y, BOOTH_Z); t.mesh.rotation.z = -w.vx * 0.07; } });
+        const w = new Wander(0, (r.y0 + r.y1) / 2, this.def.round ? deal(this.def.round.seed, 0) : Math.random), fly = (dt: number, t: number): void => w.step(dt, balloonSpeed(clamp(t / this.def.seconds, 0, 1)), r);
+        // A round flies in even steps, so it takes the same path at any frame rate.
+        let flown = 0; const STEP = 1 / 120, steps = (): void => { while (flown + STEP <= this.t) { flown += STEP; fly(STEP, flown); } };
+        s.targets.spawn('balloon', w.x, w.y, BOOTH_Z, { scale: (BALLOON.r / 0.5) * k, pop: 0.2, move: (t, dt) => { if (this.def.round) steps(); else fly(dt, this.t); t.mesh.position.set(w.x, w.y, BOOTH_Z); t.mesh.rotation.z = -w.vx * 0.07; } });
         break;
       }
       case 'quickdraw': this.wait = this.nextDelay(); break;
-      case 'ducks': this.ducks(); break;
+      case 'ducks': this.luck('duck', () => this.ducks()); break;
       case 'fullyard':
-        for (let i = 0; i < 3; i++) placeCan(s);
-        placePlate(s); this.nailCap(); placeBalloon(s, 1.6); this.flock();
+        for (let i = 0; i < 3; i++) this.luck('can', () => placeCan(s));
+        this.luck('plate', () => placePlate(s)); this.nailCap(); this.luck('balloon', () => placeBalloon(s, 1.6)); this.flock();
     }
   }
   // Six Pack: any free slot that is a real flick away from where you are pointing.
-  private six(not = -1): void {
-    const s = this.s, a = s.aimAt(BOOTH_Z), used = new Set(s.targets.live.map((t) => t.slot)); used.add(not);
+  private six(not = -1): void { this.luck('can', () => this.nextCan(not)); }
+  private nextCan(not: number): void {
+    const s = this.s, a = this.def.round ? (this.grid[not] ? { x: this.grid[not].x, y: this.grid[not].y + 0.33 } : { x: 0, y: 2.4 }) : s.aimAt(BOOTH_Z), used = new Set(s.targets.live.map((t) => t.slot)); used.add(not);
     const free = this.grid.map((_, i) => i).filter((i) => !used.has(i)), far = free.filter((i) => Math.hypot(this.grid[i]!.x - a.x, this.grid[i]!.y + 0.33 - a.y) > 0.9), i = pick(far.length ? far : free), g = this.grid[i]!;
-    s.targets.spawn('can', g.x, g.y, BOOTH_Z, { pop: 0.06, variant: Math.floor(Math.random() * 4) }).slot = i;
+    s.targets.spawn('can', g.x, g.y, BOOTH_Z, { pop: 0.06, scale: this.size, variant: Math.floor(Math.random() * 4) }).slot = i;
   }
   /** Fair spot: always between `near` and `far` metres from the crosshair, so no run gets easier flicks. */
   private spot(near: number, far: number, m: number): { x: number; y: number } {
-    const a = this.s.aimAt(BOOTH_Z), r = this.r, ax = clamp(a.x, -r.x, r.x), ay = clamp(a.y, r.y0, r.y1), top = Math.max(near + 0.3, Math.min(far, r.x * 1.5));
+    return this.luck('spot', () => { const p = this.find(near, far, m); if (this.def.round) this.from = p; return p; });
+  }
+  /** From the crosshair, or in a round from wherever the last one was: that is the same for everyone. */
+  private find(near: number, far: number, m: number): { x: number; y: number } {
+    const a = this.def.round ? this.from ?? { x: 0, y: 2.4 } : this.s.aimAt(BOOTH_Z), r = this.r, ax = clamp(a.x, -r.x, r.x), ay = clamp(a.y, r.y0, r.y1), top = Math.max(near + 0.3, Math.min(far, r.x * 1.5));
     for (let i = 0; i < 40; i++) {
-      const d = rand(near, top), h = Math.random() * Math.PI * 2, x = ax + Math.cos(h) * d, y = ay + Math.sin(h) * d;
+      const d = rand(near, top), h = roll() * Math.PI * 2, x = ax + Math.cos(h) * d, y = ay + Math.sin(h) * d;
       if (Math.abs(x) <= r.x - m && y >= r.y0 + m && y <= r.y1 - m) return { x, y };
     }
     return { x: -Math.sign(ax || 1) * r.x * 0.5, y: (r.y0 + r.y1) / 2 };
   }
-  private cap(): void { const p = this.spot(CAPS.near, CAPS.far, 0.1); this.s.targets.spawn('cap', p.x, p.y, BOOTH_Z, { pop: 0.05 }); }
-  private nextDelay(): number { if (!this.delays.length) this.delays = quickDelays(Math.random); return this.delays.pop()!; }
+  private cap(): void { const p = this.spot(CAPS.near, CAPS.far, 0.1); this.s.targets.spawn('cap', p.x, p.y, BOOTH_Z, { pop: 0.05, scale: this.size }); }
+  private nextDelay(): number { if (!this.delays.length) this.delays = this.luck('wait', () => quickDelays(roll)); return this.delays.pop()!; }
   private quick(dt: number): void {
     const s = this.s;
     if (this.up) { if (this.up.age > QUICK.show) { s.targets.release(this.up); this.up = null; this.streak = 0; s.hud.float(s.aimAt(BOOTH_Z), 'Too slow', 'bad'); this.wait = QUICK.gap + this.nextDelay(); } return; }
     this.wait -= dt;
-    if (this.wait <= 0) { const p = this.spot(0.9, 2.9, 0.4); this.up = s.targets.spawn('plate', p.x, p.y, BOOTH_Z, { variant: 1, scale: QUICK.scale * 0.8, pop: 0 }); }
+    if (this.wait <= 0) { const p = this.spot(0.9, 2.9, 0.4); this.up = s.targets.spawn('plate', p.x, p.y, BOOTH_Z, { variant: 1, scale: QUICK.scale * 0.8 * this.size, pop: 0 }); }
   }
   private ducks(): void {
     const s = this.s, inner = this.r.x, edge = inner + WING / 2;
@@ -422,7 +449,7 @@ export class Drill implements Mode {
       const n = Math.ceil((edge * 2) / d.gap) + 1, L = n * d.gap;
       for (let i = 0; i < n; i++) {
         let x = -L / 2 + i * d.gap + rand(-0.3, 0.3);
-        const t = s.targets.spawn('duck', x, d.y, BOOTH_Z - row * 0.04, { variant: row, scale: d.s, pop: 0, yaw: d.v < 0 ? Math.PI : 0,
+        const t = s.targets.spawn('duck', x, d.y, BOOTH_Z - row * 0.04, { variant: row, scale: d.s * this.size, pop: 0, yaw: d.v < 0 ? Math.PI : 0,
           move: (t, dt) => {
             x += d.v * dt;
             if (x > L / 2) { x -= L; t.down = 0; t.mesh.rotation.x = 0; } else if (x < -L / 2) { x += L; t.down = 0; t.mesh.rotation.x = 0; }
@@ -435,13 +462,13 @@ export class Drill implements Mode {
       }
     });
   }
-  private nailCap(): void { const X = this.s.spread(); this.s.targets.spawn('cap', rand(-X, X), rand(0.45, 0.9), RAIL_Z + 0.34, { scale: 1.25 }); }
+  private nailCap(): void { const X = this.s.spread(); this.luck('cap', () => this.s.targets.spawn('cap', rand(-X, X), rand(0.45, 0.9), RAIL_Z + 0.34, { scale: 1.25 })); }
   private flock(): void {
-    const s = this.s, v = Math.random() < 0.5 ? 2.5 : -2.5, X = s.spread() * 1.35 + 0.8;
+    const s = this.s, v = this.luck('duck', () => roll()) < 0.5 ? 2.5 : -2.5, X = s.spread() * 1.35 + 0.8;
     for (let i = 0; i < 2; i++) {
       let x = -Math.sign(v) * (X + i * 2.1);
       const t = s.targets.spawn('duck', x, 4.35, -12, { yaw: v < 0 ? Math.PI : 0, pop: 0, scale: 1.1,
-        move: (t, dt) => { x += v * dt; t.mesh.position.set(x, 4.35 + Math.sin(t.age * 5 + i) * 0.12, -12); t.mesh.rotation.z = Math.sin(t.age * 5 + i) * 0.1; if (x * Math.sign(v) > X + 0.5) { s.targets.release(t); this.later.add(rand(0.3, 1), () => { if (!s.targets.live.some((k) => k.kind === 'duck')) this.flock(); }); } } });
+        move: (t, dt) => { x += v * dt; t.mesh.position.set(x, 4.35 + Math.sin(t.age * 5 + i) * 0.12, -12); t.mesh.rotation.z = Math.sin(t.age * 5 + i) * 0.1; if (x * Math.sign(v) > X + 0.5) { s.targets.release(t); this.later.add(this.luck('wait', () => rand(0.3, 1)), () => { if (!s.targets.live.some((k) => k.kind === 'duck')) this.flock(); }); } } });
       t.slot = 0;
     }
   }
@@ -458,6 +485,7 @@ export class Drill implements Mode {
     else if (t.kind === 'plate') { q = plateQuality(Math.hypot(h.ox, h.oy)); pts = Math.round(FULL.plate + FULL.bull * q); strong = q >= 0.85; }
     else if (t.kind === 'cap') { pts = FULL.cap; strong = true; }
     else pts = FULL.duck;
+    const plain = pts; pts = this.twist(pts); if (pts >= plain * 1.9) strong = true;
     this.add(pts);
     s.api.hit(t.kind === 'duck' ? { kind, quality: q } : { kind, quality: q, reactionMs: born * 1000 });
     const slot = t.slot;
@@ -466,8 +494,8 @@ export class Drill implements Mode {
     else if (id === 'caps') this.cap();
     else if (id === 'quickdraw') { this.up = null; this.wait = QUICK.gap + this.nextDelay(); }
     else if (id === 'fullyard') {
-      if (t.kind === 'can') this.later.add(0.12, () => placeCan(s)); else if (t.kind === 'plate') this.later.add(0.25, () => placePlate(s)); else if (t.kind === 'cap') this.later.add(0.3, () => this.nailCap());
-      else if (!s.targets.live.some((k) => k.kind === 'duck')) this.later.add(rand(0.3, 1), () => { if (!s.targets.live.some((k) => k.kind === 'duck')) this.flock(); });
+      if (t.kind === 'can') this.later.add(0.12, () => this.luck('can', () => placeCan(s))); else if (t.kind === 'plate') this.later.add(0.25, () => this.luck('plate', () => placePlate(s))); else if (t.kind === 'cap') this.later.add(0.3, () => this.nailCap());
+      else if (!s.targets.live.some((k) => k.kind === 'duck')) this.later.add(this.luck('wait', () => rand(0.3, 1)), () => { if (!s.targets.live.some((k) => k.kind === 'duck')) this.flock(); });
     }
   }
   miss(): void {
@@ -476,6 +504,7 @@ export class Drill implements Mode {
     this.shots++; this.streak = 0;
     let cost = { sixpack: SIX.miss, caps: CAPS.miss, quickdraw: QUICK.miss, ducks: DUCK.miss, fullyard: FULL.miss }[id], text = '';
     if (id === 'quickdraw' && !this.up) { cost = QUICK.early; text = `Early  −${cost}`; this.wait = QUICK.gap + this.nextDelay(); }
+    if (this.def.round?.twist.id === 'steep') { cost *= 3; if (text) text = `Early  −${cost}`; }
     this.add(-cost); this.s.api.miss(); this.s.whiff(text || `−${cost}`);
   }
   hold(dt: number, on: Target | null): void {
@@ -486,18 +515,19 @@ export class Drill implements Mode {
       if (!on) { this.run = 0; return; }
       const u = clamp(this.t / this.def.seconds, 0, 1);
       b.wob = Math.max(b.wob, 0.02); this.onTime += dt; this.run += dt; this.best = Math.max(this.best, this.run);
-      this.acc += balloonRate(u) * dt; const n = Math.floor(this.acc); this.acc -= n; this.score += n; this.held += dt;
-      if (this.held >= 1) { this.held -= 1; this.hits++; this.shots++; s.hud.float(b.mesh.position, `+${Math.round(balloonRate(u))}`, 'sub', 0.6); }
+      const rate = this.def.round?.twist.id === 'finale' && this.def.seconds - this.t <= 15 ? 2 * balloonRate(u) : balloonRate(u);
+      this.acc += rate * dt; const n = Math.floor(this.acc); this.acc -= n; this.score += n; this.held += dt;
+      if (this.held >= 1) { this.held -= 1; this.hits++; this.shots++; s.hud.float(b.mesh.position, `+${Math.round(rate)}`, 'sub', 0.6); }
       return;
     }
     b.held = on ? b.held + dt : Math.max(0, b.held - dt * 0.4); b.scale = 1.15 * (1 + 0.2 * Math.min(1, b.held / FULL.holdFor)); b.fill = Math.min(1, b.held / FULL.holdFor); if (on) b.wob = Math.max(b.wob, 0.03); s.hud.hold(Math.min(1, b.held / FULL.holdFor));
     if (b.held >= FULL.holdFor) {
-      this.add(FULL.pop); this.hits++; this.shots++; this.streak++; this.best = Math.max(this.best, this.streak); this.lastKill = performance.now();
-      s.api.hit({ kind: 'tracking', quality: 1 }); s.burst(b, `+${FULL.pop}`); s.hud.hold(0); this.later.add(0.6, () => placeBalloon(s, rand(1.4, 2.2)));
+      this.hits++; this.shots++; this.streak++; const pop = this.twist(FULL.pop); this.add(pop); this.best = Math.max(this.best, this.streak); this.lastKill = performance.now();
+      s.api.hit({ kind: 'tracking', quality: 1 }); s.burst(b, `+${pop}`); s.hud.hold(0); this.later.add(0.6, () => this.luck('balloon', () => placeBalloon(s, rand(1.4, 2.2))));
     }
   }
   private held = 0;
   tap(): void { /* The squirt is feedback only: drill scoring is all about holding. */ }
   release(): void { this.run = 0; if (this.def.id === 'fullyard') this.s.hud.hold(0); }
-  end(): void { this.later.clear(); this.s.hud.hold(0); this.s.hud.drill(null); this.s.hud.banner(null); this.s.targets.clear((t) => t.kind === 'golden'); }
+  end(): void { this.later.clear(); this.s.hud.hold(0); this.s.hud.drill(null); this.s.hud.race(null); this.s.hud.banner(null); this.s.targets.clear((t) => t.kind === 'golden'); }
 }

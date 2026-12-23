@@ -11,7 +11,7 @@ import { GUN_LOOKS } from '../content/gun';
 import { TARGETS } from '../content/targets';
 import { LOCAL, LOCALS } from '../content/locals';
 
-const settings: Settings = { master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 }, reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false };
+const settings: Settings = { master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 }, reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false, counts: false };
 const IDS = ['kid', 'gnome', 'sprinkler', 'tennis', 'scarecrow', 'grandma', 'crow', 'vane', 'tractor', 'satellite'];
 const helpers: Record<string, number> = {};
 let zone: ZoneId = 'backyard', flow = 0.4, tacc = 0, teach = true, look = 0;

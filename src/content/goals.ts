@@ -60,6 +60,9 @@ export const ACHIEVEMENTS: Achievement[] = [
   ...LOCALS.map((l) => n(`beat-${l.id}`, l.award, `Beat ${l.title.replace('The', 'the')}`, (g) => g.s.seen.includes(`beat-${l.id}`))),
   ...([[25, 'Local Hero'], [250, 'Banned from Every Stop']] as const)
     .map(([k, t]) => n(`locals${k}`, t, `Beat ${k} enemies on the road`, (g) => g.s.stats.locals >= k)),
+  ...([[1, 'Punctual'], [7, 'Part of the Furniture'], [30, 'Set Your Watch by Them']] as const)
+    .map(([k, t]) => n(`daily${k}`, t, `Play today’s round on ${k} ${k === 1 ? 'day' : 'different days'}`, (g) => g.s.daily.days >= k)),
+  n('rival', 'No Hard Feelings', 'Beat a friend’s challenge', (g) => g.s.daily.wins >= 1),
   ...([[25, 'Finders Keepers'], [500, 'Coin Collector'], [3000, 'Mint Condition']] as const)
     .map(([k, t]) => n(`coins${k}`, t, `Hit coins ${k.toLocaleString('en')} times`, (g) => g.s.stats.coins >= k)),
   ...([[1e4, 'Pocket Change'], [1e6, 'Tin Millionaire'], [1e9, 'Tin Billionaire'], [1e12, 'Tin Tycoon'], [1e15, 'Tin Pan Galaxy'], [1e18, 'Heat Death by Can']] as const)

@@ -94,5 +94,7 @@ export const TUNE = {
   balloonHits: 5, tailwind: 1.25, tailwindSec: 5,
   /** Seconds between visits of a stop's own enemy, and what beating it pays: hits, or seconds of helpers, whichever is more. */
   localEvery: 55, localHits: 12, localSec: 8,
+  /** The first round of the day pays a ticket and this many seconds of helpers, with more for each rank. */
+  dailySec: 40, dailyRankSec: 20,
   windfallSec: 15, questSec: 240, drillSec: 12, drillRankSec: 22,
 };

@@ -23,6 +23,9 @@ const CSS = `
 .rg-bar{position:relative;height:7px;border-radius:4px;background:#12295f;margin:7px 4px 0;overflow:hidden}
 .rg-bar i{position:absolute;inset:0;background:#f7b92b;transform-origin:0 50%;transform:scaleX(0)}
 .rg-next{display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin:4px 4px 0}
+.rg-race{display:none;grid-template-columns:minmax(0,88px) 1fr 58px;gap:4px 8px;align-items:center;margin:7px 4px 0;font-size:13px;font-weight:700}
+.rg-race span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rg-race b{text-align:right;font-size:14px}.rg-race .rg-bar{margin:0;height:9px}.rg-race .rg-them i{background:#c9d6f3}
+.rg-race em{grid-column:1/-1;font-style:normal;text-align:center;font-size:14px;color:#f7b92b}.rg-race em.rg-behind{color:#ffb3a6}
 .rg-big{position:absolute;left:0;right:0;top:40%;transform:translateY(-50%);text-align:center;font-size:clamp(64px,17vmin,150px);line-height:1;text-shadow:0 5px 0 #12295f,0 0 6px #12295f;display:none}
 .rg-big small{display:block;font-family:'Figtree Variable',Figtree,system-ui,sans-serif;font-weight:700;font-size:18px;margin-top:14px;text-shadow:0 1px 0 #12295f,0 0 5px #12295f;padding:0 20px}
 .rg-note{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:#fbfaf3;color:#12295f;font-weight:600;font-size:14px;border-radius:8px;padding:9px 14px;box-shadow:0 3px 0 rgba(18,41,95,.35);max-width:calc(100% - 32px);box-sizing:border-box;text-align:center;display:none}
@@ -44,6 +47,7 @@ export class Hud {
   private x: HTMLDivElement; private xg!: SVGGElement; private hm!: SVGGElement; private ring!: SVGCircleElement;
   private plate: HTMLDivElement; private big: HTMLDivElement; private note: HTMLDivElement; private bar: HTMLElement; private nextL: HTMLElement; private nextR: HTMLElement;
   private cells: Record<'time' | 'score' | 'acc' | 'streak', HTMLElement>; private streakLabel: HTMLElement; private timeCell: HTMLElement;
+  private raceEl: HTMLDivElement;
   private tagEl: HTMLDivElement; private tagW = 0;
   private chaseEl: HTMLDivElement; private chaseC: SVGCircleElement[] = []; private chaseB!: HTMLElement; private hunt: Chase | null = null; private lag = 1; private chaseR = 0; private bump = 0;
   private floats: Float[] = []; private fi = 0; private v = new THREE.Vector3(); private last = new Map<HTMLElement, string>();
@@ -62,6 +66,7 @@ export class Hud {
     const b = this.plate.querySelectorAll<HTMLElement>('b'), n = this.plate.querySelectorAll<HTMLElement>('.rg-next span');
     this.cells = { time: b[0]!, score: b[1]!, acc: b[2]!, streak: b[3]! };
     this.timeCell = this.plate.querySelector<HTMLElement>('.rg-t')!; this.streakLabel = this.plate.querySelector<HTMLElement>('.rg-sl')!; this.bar = this.plate.querySelector<HTMLElement>('i')!; this.nextL = n[0]!; this.nextR = n[1]!;
+    this.raceEl = el('rg-race', this.plate, '<span>You</span><div class="rg-bar"><i></i></div><b class="rg-num"></b><span></span><div class="rg-bar rg-them"><i></i></div><b class="rg-num"></b><em></em>');
     this.plate.querySelector('button')!.addEventListener('click', onStop);
     this.big = el('rg-big rg-num', this.root); this.note = el('rg-note', this.root); this.note.setAttribute('role', 'status');
   }
@@ -155,6 +160,14 @@ export class Hud {
     const th = d.def.thresholds, r = th.filter((t) => d.score >= t).length, lo = r ? th[r - 1]! : 0, hi = th[r];
     this.bar.style.transform = `scaleX(${hi === undefined ? 1 : ((d.score - lo) / (hi - lo)).toFixed(3)})`;
     this.text(this.nextL, `${d.def.name}: ${RANK_NAMES[r as 0]}`); this.text(this.nextR, hi === undefined ? 'Top rank' : `${RANK_NAMES[(r + 1) as 1]} at ${hi.toLocaleString('en-US')}`);
+  }
+  /** Two bars, you against whoever sent the challenge at this same second. */
+  race(r: { name: string; you: number; them: number; end: number } | null): void {
+    this.raceEl.style.display = r ? 'grid' : 'none'; if (!r) return;
+    const name = this.raceEl.querySelectorAll<HTMLElement>('span')[1]!, bars = this.raceEl.querySelectorAll<HTMLElement>('i'), n = this.raceEl.querySelectorAll<HTMLElement>('b'), say = this.raceEl.querySelector<HTMLElement>('em')!, d = r.you - r.them;
+    this.text(name, r.name); this.text(n[0]!, r.you.toLocaleString('en-US')); this.text(n[1]!, r.them.toLocaleString('en-US'));
+    bars[0]!.style.transform = `scaleX(${(r.you / r.end).toFixed(3)})`; bars[1]!.style.transform = `scaleX(${(r.them / r.end).toFixed(3)})`;
+    this.text(say, d ? `${Math.abs(d).toLocaleString('en-US')} ${d > 0 ? 'ahead' : 'behind'}` : 'Level'); say.classList.toggle('rg-behind', d < 0);
   }
   banner(text: string | null, sub = '', calm = false): void {
     this.big.style.display = text === null ? 'none' : 'block';

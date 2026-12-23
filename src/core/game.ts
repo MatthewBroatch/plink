@@ -1,4 +1,4 @@
-import type { DrillId, DrillResult, GameState, GoldenReward, YardPlan, HitReport, HitReward, QuestId, QuestResult, Rank, Resource, Skill, ZoneId } from './types';
+import type { DrillDef, DrillId, DrillResult, GameState, GoldenReward, YardPlan, HitReport, HitReward, QuestId, QuestResult, Rank, Resource, Skill, ZoneId } from './types';
 import { GROWTH, HELPER, HELPERS, MILESTONES } from '../content/helpers';
 import { UPGRADE, UPGRADES } from '../content/upgrades';
 import { COLLECTIBLES } from '../content/collectibles';
@@ -9,6 +9,7 @@ import { LOCAL, type LocalDef, type LocalId } from '../content/locals';
 import { TARGET, TARGETS, TARGET_CURVE, TARGET_STEPS, type TargetId } from '../content/targets';
 import { GUN_COST, GUN_GROWTH, GUN_LOOKS, gunLook, gunValue } from '../content/gun';
 import { fmt } from './format';
+import { goodTrace, type Challenge, type RoundSpec } from './round';
 
 export type GameEvent =
   | { t: 'golden' } | { t: 'achievement'; name: string; text: string }
@@ -18,6 +19,8 @@ export type GameEvent =
 
 export interface Mods { all: number; helper: Record<string, number>; shot: number; shotPct: number; crit: number; flowMax: number; flowHold: number; streak: number; cost: number }
 export interface DrillPayout { tin: number; rank: Rank; prevRank: Rank; best: boolean; prevBest: number; fresh: number; nextAt: number | null }
+/** `won` is null when there was no ghost to beat. */
+export interface RoundPayout { score: number; rank: Rank; nextAt: number | null; tin: number; ticket: boolean; best: boolean; prevBest: number; tries: number; won: boolean | null }
 export interface QuestPayout { tin: number; res: Resource; amount: number; xp: number; levelBefore: number; levelAfter: number; newFinds: string[] }
 export interface AwayReport { seconds: number; counted: number; tin: number; res: Partial<Record<Resource, number>> }
 
@@ -343,6 +346,31 @@ export class Game {
     if (r.reactionMs !== null && r.hits >= 5) d.bestReaction = Math.min(d.bestReaction ?? Infinity, Math.round(r.reactionMs));
     this.dirty();
     return out;
+  }
+
+  // ---------- The round of the day ----------
+  /** Played as often as they like; the best counts, and the first finish each day pays. */
+  finishRound(r: DrillResult, def: DrillDef & { round: RoundSpec }, today: number): RoundPayout {
+    const s = this.s, d = s.daily, { day, ghost } = def.round, score = Number.isFinite(r.score) ? Math.max(0, Math.round(r.score)) : 0, trace = goodTrace(r.trace) ? r.trace : null;
+    const rank = def.thresholds.filter((t) => score >= t).length as Rank, out: RoundPayout = { score, rank, nextAt: (def.thresholds as number[])[rank] ?? null, tin: 0, ticket: false, best: false, prevBest: 0, tries: 0, won: ghost && !ghost.self ? score > ghost.trace.at(-1)! : null };
+    if (day === today) {
+      if (d.day !== day) {
+        Object.assign(d, { day, best: 0, trace: [], tries: 0 }); d.days++;
+        out.tin = Math.max(this.baseTps() * (TUNE.dailySec + TUNE.dailyRankSec * rank), this.plainShot() * (15 + 10 * rank)); out.ticket = true;
+        this.earn(out.tin); s.tickets++;
+      }
+      out.prevBest = d.best; out.tries = ++d.tries; out.best = score > d.best || !d.trace.length;
+      if (out.best && trace) { d.best = score; d.trace = trace; }
+    }
+    if (out.won && s.rival && !s.rival.beaten && s.rival.day === day && ghost!.name === s.rival.name && ghost!.trace.at(-1) === s.rival.trace.at(-1)) { s.rival.beaten = true; d.wins++; }
+    this.dirty();
+    return out;
+  }
+  /** A challenge has arrived by link. The same one again keeps what is known about it. */
+  challenged(c: Challenge) {
+    const r = this.s.rival;
+    if (r && r.day === c.day && r.name === c.ghost.name && r.trace.join() === c.ghost.trace.join()) return;
+    this.s.rival = { day: c.day, name: c.ghost.name, trace: c.ghost.trace, beaten: false };
   }
 
   // ---------- Side quests ----------

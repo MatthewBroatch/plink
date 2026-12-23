@@ -1,4 +1,6 @@
-import type { Game, GameEvent, QuestPayout, DrillPayout, AwayReport } from '../core/game';
+import type { Game, GameEvent, QuestPayout, DrillPayout, RoundPayout, AwayReport } from '../core/game';
+import { NAME_MAX, challengeLink, cleanName, dayOf, roundOf, untilNext, type Ghost } from '../core/round';
+import { COUNT_SITE, refused } from '../counts';
 import { masteryXpAt, skillXpAt } from '../core/game';
 import type { DrillDef, DrillResult, QuestId, QuestResult, Resource, Settings, Sfx } from '../core/types';
 import { RANK_NAMES } from '../core/types';
@@ -19,6 +21,8 @@ import { View, h, svg } from './dom';
 
 export interface Actions {
   startDrill(d: DrillDef): void;
+  /** Something worth counting happened in the interface. */
+  count(what: string): void;
   startQuest(id: QuestId, practice: boolean): void;
   settingsChanged(): void;
   /** The player's mouse goes to a dialog, and comes back after it if they were aiming. */
@@ -170,7 +174,24 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     e.append(...xs.slice(-20).map((x) => h('i', { style: `height:${Math.max(6, (x / top) * 100)}%` })));
     return e;
   };
-  const drills = new View('div.view', () => DRILLS.map((d) => [+game.drillOpen(d.id), s().drills[d.id]?.plays ?? 0].join(':')).join() + s().xp.speed.toFixed(0).length, (v) => [
+  const today = () => dayOf(Date.now());
+  /** Today's best run as a ghost, once there is one. */
+  const mine = (day: number): Ghost | null => (s().daily.day === day && s().daily.trace.length ? { name: 'Your best', trace: s().daily.trace, self: true } : null);
+  const num = (n: number) => Math.round(n).toLocaleString('en-US');
+  const race = (day: number, ghost: Ghost | null) => { closeShop(false); act.startDrill(roundOf(day, ghost)); };
+  function dailyCard(v: View) {
+    const day = today(), d = roundOf(day), done = s().daily.day === day, r = s().rival;
+    return h('div.card.daily', null,
+      h('p.kind', null, `Today’s round, no. ${day}`),
+      h('div.card-top', null, h('strong', null, d.name), h('em', null, done ? num(s().daily.best) : 'New')),
+      h('p', null, d.blurb), h('p.twist', null, h('b', null, `${d.round.twist.name}. `), d.round.twist.text),
+      h('div.facts', null, h('span', null, done ? `${s().daily.tries} ${s().daily.tries === 1 ? 'go' : 'goes'} so far` : 'First go pays a ticket and tin'), v.text('span', () => `Next in ${time(untilNext(Date.now()))}`), s().daily.days > 1 && h('span', null, `${s().daily.days} days played`)),
+      h('div.card-foot', null, done ? h('button.quiet', { id: 'daily-send', onclick: () => share(day, s().daily.trace) }, 'Challenge a friend') : h('span', null, 'The same for everyone'),
+        h('button.go', { id: 'daily-play', onclick: () => race(day, mine(day)) }, done ? 'Go again' : 'Play')),
+      r && h('div.rival', null, h('span', null, h('b', null, r.name), ` got ${num(r.trace.at(-1)!)} in round ${r.day}${r.beaten ? '. You beat it.' : ''}`), h('button.quiet', { id: 'rival', onclick: () => race(r.day, r) }, 'Race')));
+  }
+  const drills = new View('div.view', () => [today(), s().daily.day, s().daily.tries, s().rival?.name, s().rival?.day, s().rival?.beaten].join() + DRILLS.map((d) => [+game.drillOpen(d.id), s().drills[d.id]?.plays ?? 0].join(':')).join() + s().xp.speed.toFixed(0).length, (v) => [
+    dailyCard(v),
     h('p.lead', null, 'Thirty seconds, one skill. Your best rank in each drill raises all tin by 6% a step, for good.'),
     // One locked drill at most: what is next, not everything that is missing.
     ...DRILLS.filter((d) => game.drillOpen(d.id) || d === DRILLS.find((x) => !game.drillOpen(x.id))).map((d) => {
@@ -287,11 +308,11 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   }
 
   // ---------- Toasts and dialogs ----------
-  function toast(title: string, text: string, kind = '') {
+  function toast(title: string, text: string, kind = '', stay = 4000) {
     const e = h(`div.toast${kind && '.' + kind}`, null, h('strong', null, title), h('span', null, text));
     toasts.append(e);
     while (toasts.children.length > 3) toasts.firstElementChild!.remove();
-    setTimeout(() => e.classList.add('out'), 3600); setTimeout(() => e.remove(), 4000);
+    setTimeout(() => e.classList.add('out'), stay - 400); setTimeout(() => e.remove(), stay);
   }
   type Btn = { label: string; main?: boolean; run?: () => void };
   function modal(title: string, kids: (Node | string | false | null | undefined)[], btns: Btn[], cls = '') {
@@ -331,6 +352,46 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
         h('div', null, h('span', null, p.fresh < 0.98 ? `Pay, at ${pct(p.fresh)} freshness` : 'Pay'), h('strong', null, `+${fmt(p.tin)} tin`)),
         up && h('div', null, h('span', null, 'All tin, for good'), h('strong', null, `+${(p.rank - p.prevRank) * 6}%`))),
     ], [{ label: 'Run it again', run: () => act.startDrill(d) }, { label: 'Back to the yard', main: true }], up ? 'up' : '');
+  }
+  // ---------- The round of the day ----------
+  function roundResult(d: DrillDef, r: DrillResult, p: RoundPayout) {
+    const { day, ghost } = d.round!, friend = ghost && !ghost.self ? ghost : null, gap = ghost ? p.score - ghost.trace.at(-1)! : 0;
+    sfx.play(p.won && friend ? 'rankUp' : 'drillEnd');
+    if (prompt?.id.startsWith('daily-')) { prompt = null; shown = ''; promptEl.hidden = true; } // it has just been played
+    const line = friend ? (gap > 0 ? `You beat ${friend.name} by ${num(gap)}` : gap < 0 ? `${friend.name} wins by ${num(-gap)}` : `A dead heat with ${friend.name}`) : p.best && p.prevBest ? `New best, up ${num(p.score - p.prevBest)}` : p.prevBest ? `${RANK_NAMES[p.rank]} run. Best today is ${num(p.prevBest)}` : `${RANK_NAMES[p.rank]} run`;
+    modal(`Round ${day}: ${d.name}`, [
+      h('div.score', null, h('strong', null, num(p.score)), h('span', null, line)), rankDots(p.rank),
+      p.nextAt !== null && h('p', null, `${num(Math.max(1, p.nextAt - p.score))} more for ${RANK_NAMES[p.rank + 1]}.`),
+      h('div.sources', null,
+        h('div', null, h('span', null, d.id === 'balloon' ? 'Time on target' : 'Accuracy'), h('strong', null, pct(r.accuracy, 1))),
+        h('div', null, h('span', null, 'Best streak'), h('strong', null, String(r.bestStreak))),
+        p.ticket && h('div', null, h('span', null, 'First go today'), h('strong', null, `+1 ticket, +${fmt(p.tin)} tin`))),
+      h('div.btns.left', null, h('button.quiet', { onclick: () => share(day, r.trace ?? []) }, friend ? `Send it back to ${friend.name}` : 'Challenge a friend')),
+    ], [{ label: 'Run it again', run: () => race(day, friend ?? mine(day)) }, { label: 'Back to the yard', main: true }], p.won && friend ? 'up' : '');
+  }
+  function share(day: number, trace: number[]) {
+    if (!trace.length) return;
+    const d = roundOf(day), score = num(trace.at(-1)!), note = h('p.note', { role: 'status' });
+    const name = h('input', { id: 'my-name', type: 'text', maxlength: NAME_MAX, value: s().name, placeholder: 'Your name', autocomplete: 'nickname', spellcheck: 'false', oninput: () => { s().name = cleanName((name as HTMLInputElement).value); text.value = words(); note.textContent = ''; } });
+    const link = () => challengeLink(location.href, { day, ghost: { name: s().name || 'A friend', trace } });
+    const words = () => `I got ${score} in PLINK round ${day} (${d.name}, ${d.round.twist.name}). Race me:\n${link()}`;
+    const text = h('textarea', { id: 'challenge-text', rows: '5', readonly: true, 'aria-label': 'Your challenge' }) as HTMLTextAreaElement; text.value = words();
+    const copy = () => { text.select(); navigator.clipboard?.writeText(text.value).then(() => { note.textContent = 'Copied. Paste it to a friend.'; }, () => { note.textContent = 'Copy it from the box.'; }); act.count('challenge-sent'); };
+    const send = () => { navigator.share!({ text: text.value }).then(() => act.count('challenge-sent'), () => { /* changed their mind */ }); };
+    modal('Challenge a friend', [
+      h('p', null, `They play the same round and race your ${score}, second by second.`),
+      h('label.field.wide', { for: 'my-name' }, h('span', null, 'Your name'), name), text,
+      h('div.btns.left', null, h('button.go', { id: 'copy-challenge', onclick: copy }, 'Copy'), typeof navigator.share === 'function' && h('button.quiet', { onclick: send }, 'Send with…')), note,
+      h('p.note', null, 'Your name and score travel inside the link. They are not stored anywhere else.'),
+    ], [{ label: 'Done' }], 'settings');
+  }
+  /** Someone followed a friend's link. It works from the very first second, before there is even a yard. */
+  function challenged(day: number, ghost: Ghost) {
+    const d = roundOf(day, ghost);
+    modal(`${ghost.name} wants a race`, [
+      h('div.score', null, h('strong', null, num(ghost.trace.at(-1)!)), h('span', null, 'to beat, in one minute')),
+      h('div.gain', null, h('span', null, d.name), h('strong', null, d.blurb)), h('p', null, `${d.round.twist.name}: ${d.round.twist.text}`),
+    ], [{ label: 'Later' }, { label: `Race ${ghost.name}`, main: true, run: () => race(day, ghost) }]);
   }
   function questResult(id: QuestId, r: QuestResult, p: QuestPayout | null) {
     const q = QUEST_DEFS.find((x) => x.id === id)!;
@@ -383,6 +444,8 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
       pick('set-m', 'Motion', [['full', 'Full'], ['less', 'Reduced']], () => (st.reducedMotion ? 'less' : 'full'), (m) => { st.reducedMotion = m === 'less'; }),
       pick('set-fps', 'Frame rate', [['off', 'Hidden'], ['on', 'Shown']], () => (st.showFps ? 'on' : 'off'), (m) => { st.showFps = m === 'on'; }),
       pick<Settings['notation']>('set-n', 'Numbers', [['suffix', '1.23M'], ['scientific', '1.23e6']], () => st.notation, (n) => { st.notation = n; }),
+      COUNT_SITE !== '' && pick('set-counts', 'Play counts', [['on', 'Shared'], ['off', 'Off']], () => (st.counts ? 'on' : 'off'), (m) => { st.counts = m === 'on'; }),
+      COUNT_SITE !== '' && h('p.note', null, 'Adds you to anonymous totals, such as how many people reach their first drill, so we know what to improve. It notes your browser, rough location and the site you came from. No cookies, no names, nothing that follows you.' + (refused() ? ' Your browser asks sites not to track you, so nothing is sent either way.' : '')),
       h('h2', null, 'Your save'), code,
       h('div.btns.left', null,
         h('button.quiet', { id: 'export', onclick: () => { code.value = exportCode(s()); code.select(); navigator.clipboard?.writeText(code.value).then(() => { note.textContent = 'Copied. Keep it somewhere safe.'; }, () => { note.textContent = 'Here it is. Copy it from the box.'; }); } }, 'Copy save code'),
@@ -453,7 +516,8 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   function idea(): Prompt | null {
     const fresh = DRILLS.filter((d) => s().drills[d.id] && s().drills[d.id]!.fresh > 0.98 && s().drills[d.id]!.rank < 5).sort((a, b) => s().drills[a.id]!.rank - s().drills[b.id]!.rank)[0];
     const q = QUEST_DEFS.filter((x) => s().quests[x.id].plays > 0).sort((a, b) => s().quests[a.id].plays - s().quests[b.id].plays)[0];
-    const gain = game.ribbonGain(), all: (Prompt | false | undefined)[] = [
+    const gain = game.ribbonGain(), day = today(), all: (Prompt | false | undefined)[] = [
+      rv.drills && s().daily.day !== day && { id: `daily-${day}`, kind: 'idea', title: 'Today’s round is up', text: `${roundOf(day).name}, for a ticket`, run: () => race(day, null) },
       s().prestiges > 0 && gain >= Math.max(5, s().ribbonsEver * 0.4) && { id: 'trip', kind: 'idea', title: 'Time for a road trip?', text: `It would win ${fmt(gain)} ribbons`, run: () => openTab('trip') },
       q && s().tickets >= game.ticketMax() && { id: 'ticket', kind: 'idea', title: 'Your tickets are full', text: `Play ${q.name}`, run: () => act.startQuest(q.id, false) },
       SHED.some((d) => game.canShed(d.id)) && Object.keys(s().shed).length > 0 && { id: 'shed', kind: 'idea', title: 'You can build in the Shed', text: 'Open it', run: () => openTab('shed') },
@@ -516,7 +580,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   function tick() { layout(); hud.update(); if (!keys.el.hidden) keys.update(); if (shopOpen()) views[tab].update(); unlocks(); guide(); }
   show('yard'); tick();
   return {
-    range, tick, toast, drillResult, questResult, away, openQuest, closeQuest, show,
+    range, tick, toast, drillResult, roundResult, challenged, questResult, away, openQuest, closeQuest, show,
     frame() { const t = fmt(Math.floor(s().tin)); if (tin.textContent !== t) tin.textContent = t; countFrame(); },
     focus(on: boolean) { if (on) closeShop(false); root.classList.toggle('focus', on); },
     /** Aiming and shopping exclude each other: whoever takes the mouse closes the other. */

@@ -12,6 +12,8 @@ import { createSfx } from './audio/sfx';
 import { createApp } from './ui/app';
 import { createRange } from './range';
 import { QUESTS } from './quests';
+import { codeIn, dayOf, readChallenge, type RoundSpec } from './core/round';
+import { countable, createCounts, refused } from './counts';
 
 const KEY = 'plink.save';
 type Hot = { ready?: (f: (d: unknown) => void) => void; data?: unknown; snapshot(f: () => unknown): void };
@@ -35,6 +37,7 @@ function load(handed: unknown): GameState {
 
 function boot(handed: unknown) {
   const game = new Game(load(handed));
+  const counts = createCounts(() => game.s);
   const sfx = createSfx(() => game.s.settings.master);
   for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => sfx.resume(), { capture: true });
   setNotation(game.s.settings.notation);
@@ -57,6 +60,7 @@ function boot(handed: unknown) {
       drill = d; app.focus(true);
       range.startDrill(d);
     },
+    count: (what) => counts.send(what),
     startQuest(id, practice) {
       if (drill || quest || entrance) return;
       if (!practice && !game.startQuest(id)) return;
@@ -77,7 +81,11 @@ function boot(handed: unknown) {
     settings: () => game.s.settings, sfx, zone: () => game.s.zone, helpers: () => game.s.helpers, flow: () => game.s.flow,
     hit: (r) => game.hit(r), miss: () => game.miss(), track: (dt, on) => game.track(dt, on),
     golden: () => game.golden(), balloon: () => game.balloon(), beaten: () => game.beaten(), yard: () => game.yard(), gunLook: () => game.gunLook(), teachBalloon: () => game.s.stats.pops < 3,
-    drillFinished(r) { const d = drill!; drill = null; app.focus(false); app.drillResult(d, r, game.finishDrill(r)); save(); },
+    drillFinished(r) {
+      const d = drill!; drill = null; app.focus(false);
+      if (d.round) app.roundResult(d, r, game.finishRound(r, d as DrillDef & { round: RoundSpec }, dayOf(Date.now()))); else app.drillResult(d, r, game.finishDrill(r));
+      save();
+    },
     drillAborted() { drill = null; app.focus(false); },
     pointerLockChanged(l) { if (l) aiming = true; else if (!lending) aiming = false; lending = false; app.locked(l); },
   };
@@ -132,14 +140,28 @@ function boot(handed: unknown) {
     while (dt > 0) { const step = Math.min(dt, 0.5); game.tick(step); dt -= step; }
     return all;
   }
+  counts.opened(game.s.stats.seenSec > 0 && new Date(game.s.savedAt).toDateString() !== new Date().toDateString());
+  if (countable() && !refused() && game.s.settings.counts && !game.s.seen.includes('counts')) { game.s.seen.push('counts'); app.toast('Anonymous play counts', 'PLINK counts how many people play, never who. You can turn it off in Settings.', '', 12_000); }
   const gap = (Date.now() - game.s.savedAt) / 1000;
   if (gap > 30) { const r = game.away(gap); if (gap > 60) app.away(r); }
+
+  // A friend's challenge arrives in the part of the address after #, which browsers never send to a server.
+  function invited() {
+    const code = codeIn(location.hash); if (!code) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    const c = readChallenge(code);
+    if (!c) { app.toast('That challenge link is broken', 'Ask your friend to copy all of it.'); return; }
+    game.challenged(c); save(); counts.send('challenge-opened');
+    if (!drill && !quest && !entrance) app.challenged(c.day, c.ghost); // otherwise it waits in the Drills tab
+  }
+  invited(); addEventListener('hashchange', invited);
 
   function frame() {
     requestAnimationFrame(frame); // first, so a fault in one frame cannot stop the game
     const dt = advance();
     app.frame();
-    if ((uiIn -= dt) <= 0) { uiIn = 0.1; app.tick(); arrivals(0.1); }
+    game.s.stats.seenSec += Math.min(dt, 1);
+    if ((uiIn -= dt) <= 0) { uiIn = 0.1; app.tick(); arrivals(0.1); counts.look(); }
     if ((saveIn -= dt) <= 0) { saveIn = 10; save(); }
   }
   requestAnimationFrame(frame);

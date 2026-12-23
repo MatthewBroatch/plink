@@ -4,6 +4,7 @@
  */
 
 import type { LocalId } from '../content/locals';
+import type { RoundSpec } from './round';
 
 // ---------- Vocabulary ----------
 export type Skill = 'speed' | 'precision' | 'tracking';
@@ -40,6 +41,8 @@ export interface Settings {
   quality: 'high' | 'low';
   notation: 'suffix' | 'scientific';
   showFps: boolean;
+  /** Take part in the anonymous play counts (src/counts.ts). */
+  counts: boolean;
 }
 
 // ---------- 3D range ----------
@@ -52,6 +55,8 @@ export interface DrillDef {
   seconds: number;
   /** Score needed for ranks 1..5. A skilled player lands around rank 4. Rank 5 is a real flex. */
   thresholds: [number, number, number, number, number];
+  /** Set while it is played as the round of the day: same targets for everyone, a twist, and perhaps a ghost to race. */
+  round?: RoundSpec;
 }
 export interface DrillResult {
   id: DrillId;
@@ -63,6 +68,8 @@ export interface DrillResult {
   /** Median time from target spawn to hit, ms. null when it makes no sense. */
   reactionMs: number | null;
   bestStreak: number;
+  /** Rounds only: the score every TRACE_STEP seconds. */
+  trace?: number[];
 }
 export interface HitReport {
   /** Which skill this target trains. */
@@ -203,7 +210,13 @@ export interface GameState {
   achievements: string[];
   /** Guide entries the player has opened. */
   seen: string[];
-  stats: { shots: number; hits: number; bulls: number; trackSec: number; golden: number; pops: number; coins: number; /** Enemies of the road trip stops beaten. */ locals: number; playSec: number; bestTps: number; startedAt: number };
+  stats: { shots: number; hits: number; bulls: number; trackSec: number; golden: number; pops: number; coins: number; /** Enemies of the road trip stops beaten. */ locals: number; playSec: number; /** Time with the game on screen. */ seenSec: number; bestTps: number; startedAt: number };
+  /** The latest round of the day played: best score, how it grew, and how many goes. `days` counts days with a round, `wins` friends beaten. */
+  daily: { day: number; best: number; trace: number[]; tries: number; days: number; wins: number };
+  /** The last challenge that arrived by link, so it can be raced again. */
+  rival: { day: number; name: string; trace: number[]; beaten: boolean } | null;
+  /** What friends see on a challenge. Goes nowhere but into the links the player sends. */
+  name: string;
   settings: Settings;
   savedAt: number;
 }

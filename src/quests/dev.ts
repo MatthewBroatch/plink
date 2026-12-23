@@ -10,7 +10,7 @@ import { mulberry, rnd } from './lib/util';
 
 const settings: Settings = {
   master: 0.5, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#fbfaf3', size: 6, gap: 5 },
-  reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false,
+  reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false, counts: false,
 };
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
 const stage = $('#stage'), bar = $('#bar'), out = $('#out');

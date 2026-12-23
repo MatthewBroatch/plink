@@ -2,11 +2,12 @@ import type { GameState, Settings } from './types';
 import { ZONES } from '../content/meta';
 import { TARGETS } from '../content/targets';
 import { gunFromFine } from '../content/gun';
+import { cleanName, goodTrace } from './round';
 
 export const DEFAULT_SETTINGS: Settings = {
   master: 0.7, aimMode: 'fps', sensitivity: 0.05, fov: 90,
   crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 },
-  reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false,
+  reducedMotion: false, quality: 'high', notation: 'suffix', showFps: false, counts: true,
 };
 
 export function newState(now: number): GameState {
@@ -17,7 +18,8 @@ export function newState(now: number): GameState {
     res: { fish: 0, mulch: 0, glow: 0, chalk: 0 }, shed: {}, found: {},
     tickets: 2, ticketT: 0, ribbons: 0, ribbonsEver: 0, perks: {}, prestiges: 0,
     zone: 'backyard', buffs: [], goldenIn: 60, todo: 0, achievements: [], seen: [],
-    stats: { shots: 0, hits: 0, bulls: 0, trackSec: 0, golden: 0, pops: 0, coins: 0, locals: 0, playSec: 0, bestTps: 0, startedAt: now },
+    stats: { shots: 0, hits: 0, bulls: 0, trackSec: 0, golden: 0, pops: 0, coins: 0, locals: 0, playSec: 0, seenSec: 0, bestTps: 0, startedAt: now },
+    daily: { day: 0, best: 0, trace: [], tries: 0, days: 0, wins: 0 }, rival: null, name: '',
     settings: structuredClone(DEFAULT_SETTINGS), savedAt: now,
   };
 }
@@ -46,6 +48,10 @@ function repair(s: GameState): GameState {
   for (const k of ['helpers', 'shed', 'perks', 'found', 'targets'] as const) {
     s[k] = Object.fromEntries(Object.entries(s[k]).filter(([, n]) => Number.isInteger(n) && n >= 0));
   }
+  if (!goodTrace(s.daily.trace)) { s.daily.trace = []; s.daily.best = 0; }
+  const r: unknown = s.rival;
+  s.rival = isObj(r) && Number.isInteger(r.day) && (r.day as number) > 0 && typeof r.name === 'string' && goodTrace(r.trace) ? { day: r.day as number, name: cleanName(r.name) || 'A friend', trace: r.trace, beaten: r.beaten === true } : null;
+  s.name = cleanName(s.name);
   return s;
 }
 
@@ -57,6 +63,7 @@ export function deserialize(json: string, now: number): GameState {
   const s = merge(newState(now), raw);
   // Saves from before targets had levels keep every target they had already earned enough for.
   if (!isObj(raw.targets)) for (const t of TARGETS) if (s.lifeTin >= t.open) s.targets[t.id] = 1;
+  if (isObj(raw.stats) && raw.stats.seenSec === undefined) s.stats.seenSec = s.stats.playSec; // not a new player
   if (raw.yard !== 2) { // small levels: keep what was paid for, in big ones
     s.yard = 2; s.rig = gunFromFine(Math.max(0, s.rig));
     for (const k of Object.keys(s.targets)) if (s.targets[k]! > 1) s.targets[k] = 1 + Math.floor((s.targets[k]! - 1) / 4);

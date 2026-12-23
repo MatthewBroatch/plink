@@ -10,7 +10,7 @@ import { createSfx } from '../sfx';
 
 const STARS = [...TARGETS, ...LOCALS];
 let star: Star = 'can', left: Star[] = [], timer = 0, run = 0;
-const settings: Settings = { master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 }, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, quality: 'high', notation: 'suffix', showFps: false };
+const settings: Settings = { master: 0.7, aimMode: 'cursor', sensitivity: 0.05, fov: 90, crosshair: { style: 'cross', color: '#ffffff', size: 9, gap: 4 }, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, quality: 'high', notation: 'suffix', showFps: false, counts: false };
 const plan: YardPlan = { cans: 4, plates: 2, balloonEvery: 0, coinTier: 0, coinEvery: 6.5, coinSeconds: 5, coinShot: 0.35, local: null, localEvery: 55 };
 
 const sfx = createSfx(() => settings.master), nothing = (): void => {};
