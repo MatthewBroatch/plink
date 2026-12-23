@@ -1,7 +1,7 @@
-/** It starts as a twig and grows up. The gaps widen: quick changes early, then something to work toward. */
+/** It starts as a twig, swapped with the first level. After that each look stays for at least two levels, so there is time to enjoy it. */
 export const GUN_LOOKS: { at: number; name: string }[] = [
-  { at: 0, name: 'Twig' }, { at: 1, name: 'Popgun' }, { at: 2, name: 'Cork Shooter' }, { at: 4, name: 'Pump Popper' }, { at: 6, name: 'Balloon Animal' },
-  { at: 8, name: 'Brass Trumpet' }, { at: 10, name: 'Pressure Cooker' }, { at: 12, name: 'Fairground Special' }, { at: 15, name: 'Tin Can Alley' }, { at: 19, name: 'Comet Launcher' },
+  { at: 0, name: 'Twig' }, { at: 1, name: 'Popgun' }, { at: 4, name: 'Cork Shooter' }, { at: 6, name: 'Pump Popper' }, { at: 8, name: 'Balloon Animal' },
+  { at: 10, name: 'Brass Trumpet' }, { at: 12, name: 'Pressure Cooker' }, { at: 14, name: 'Fairground Special' }, { at: 16, name: 'Tin Can Alley' }, { at: 19, name: 'Comet Launcher' },
 ];
 export const gunLook = (level: number) => GUN_LOOKS.filter((l) => level >= l.at).length - 1;
 

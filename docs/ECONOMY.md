@@ -49,7 +49,7 @@ at 25 h, 1e25 at 50 h, 1e26.3 at 100 h.
 
 Casual, first 15 minutes: 15 yard levels, never more than 2m13 without a yard or helper purchase.
 
-**Popgun looks, casual:** 15 s, 26 s, 2 min, 4m43, 14 min, 26 min, 47 min, 4 h, 7h54 (the last one).
+**Popgun looks, casual:** 15 s, 2 min, 4 min, 13 min, 26 min, 47 min, 2h11, 5h41, 7h54 (the last one).
 
 **Yard pay, casual first run:** cans 40%, golden barrel 22%, balloon 15%, bullseyes 13%, coins 9% (21 seeds; the barrel reads 19 to 30% on
 9, as it is luck).

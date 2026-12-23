@@ -82,8 +82,8 @@ describe('balloon, coins and quick-buy', () => {
     const old = JSON.parse(serialize(make().s)); delete old.targets; old.lifeTin = TARGET.balloon.open;
     const kept = deserialize(JSON.stringify(old), 0).targets; expect(kept).toMatchObject({ can: 1, plate: 1, balloon: 1 }); expect(kept.coin ?? 0).toBe(0);
   });
-  it('the popgun changes its look at widening gaps', () => {
-    const gaps = GUN_LOOKS.slice(1).map((l, i) => l.at - GUN_LOOKS[i]!.at); expect([...gaps].sort((a, b) => a - b)).toEqual(gaps);
+  it('the popgun keeps each look for a while', () => {
+    const gaps = GUN_LOOKS.slice(1).map((l, i) => l.at - GUN_LOOKS[i]!.at); expect(gaps[0]).toBe(1); expect(Math.min(...gaps.slice(1))).toBeGreaterThanOrEqual(2);
     const g = make(), names: string[] = []; g.on((e) => { if (e.t === 'gun') names.push(e.name); }); g.s.tin = 1e30; expect(g.gunName()).toBe('Twig'); g.buyRig(); expect(g.gunName()).toBe('Popgun'); while (g.gunNext()) g.buyRig();
     expect(names).toEqual(GUN_LOOKS.slice(1).map((l) => l.name));
   });
