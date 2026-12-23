@@ -1,10 +1,11 @@
 import type { Sfx, SfxName } from '../core/types';
-import { createBoss, type BossCue } from './boss';
+import type { BossCue, MakeScore, Score } from './band';
+import { createBoss } from './boss';
 
 type Opts = { pitch?: number; volume?: number; pan?: number };
-/** Everything is synthesised. Call resume() from a user gesture. */
-export function createSfx(volume: () => number): Sfx & { resume(): void } {
-  let ctx: AudioContext | null = null, out: GainNode, noise: AudioBuffer, boss: ReturnType<typeof createBoss>;
+/** Everything is synthesised. Call resume() from a user gesture. `score` plays the NEW ENEMY entrances. */
+export function createSfx(volume: () => number, score: MakeScore = createBoss): Sfx & { resume(): void } {
+  let ctx: AudioContext | null = null, out: GainNode, noise: AudioBuffer, boss: Score;
   const last: Partial<Record<SfxName, number>> = {};
   const loops: Record<string, { g: GainNode; f: BiquadFilterNode; o?: OscillatorNode }> = {};
 
@@ -17,7 +18,7 @@ export function createSfx(volume: () => number): Sfx & { resume(): void } {
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    boss = createBoss(ctx, out, noise);
+    boss = score(ctx, out, noise);
   }
 
   function env(at: number, vol: number, attack: number, decay: number, pan: number) {

@@ -41,6 +41,7 @@ once the bullseyes have arrived. Aim for one new thing about every two minutes.
 
 ## Yard targets
 The entrance has its own score (`src/audio/boss.ts`), cued by the picture and a key higher for each new enemy.
+Three other scores on trial (western, rock, village band) are in `src/audio/lab`; its `index.html` plays all four against the real entrance. They are not in the build.
 They arrive by lifetime tin (`src/content/targets.ts`), each with a NEW ENEMY entrance, and only while the player is
 aiming (`arrivals` in `src/main.ts`). Levels are bought: pay per hit rises quickly and levels off, every level lifts all
 tin a little (so shooting never outgrows the helpers), and levels 2, 4, 7 and 11 bring more of them.
