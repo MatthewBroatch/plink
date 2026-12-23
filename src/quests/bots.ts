@@ -1,7 +1,7 @@
 // Dev only: scripted players with human limits (reaction delay, hand speed, tremor), used to calibrate `score`.
 import type { QuestId } from '../core/types';
 import type { questDebug } from './lib/stage';
-import { DRAG } from './lib/stage';
+import { DRAG, fromEdges } from './lib/stage';
 import { clamp, damp, mulberry, noise } from './lib/util';
 
 export type Skill = 'idle' | 'spam' | 'poor' | 'decent' | 'good';
@@ -25,7 +25,8 @@ export function makeBot(id: QuestId, skill: Skill, cur: Cur, touch: boolean, see
   const fire = (type: string) => {
     // Dragging is relative, as in the stage: the finger moves by a share of what the aim should.
     const drag = touch && id === 'fishing' && !!(cur.probe() as Probe)?.hook;
-    if (drag) { fx += (x - ox) / DRAG; fy += (y - oy) / DRAG; } else { fx = x; fy = y + (touch ? { fishing: 0, leaves: 70, fireflies: 0, darts: 84 }[id] : 0); }
+    if (touch && id === 'leaves') [fx, fy] = fromEdges(x, y, box.width, box.height, 70);
+    else if (drag) { fx += (x - ox) / DRAG; fy += (y - oy) / DRAG; } else { fx = x; fy = y + (touch && id === 'darts' ? 84 : 0); }
     ox = x; oy = y;
     return c.dispatchEvent(new PointerEvent(type, {
     pointerId: 7, pointerType: touch ? 'touch' : 'mouse', isPrimary: true, bubbles: true, cancelable: true, button: 0, buttons: down ? 1 : 0, clientX: box.left + fx, clientY: box.top + fy,

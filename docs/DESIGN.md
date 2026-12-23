@@ -40,6 +40,7 @@ The shop is a panel in the middle, shown only when opened (E). It starts with th
 once the bullseyes have arrived. Aim for one new thing about every two minutes.
 
 ## Yard targets
+The entrance has its own score (`src/audio/boss.ts`), cued by the picture and a key higher for each new enemy.
 They arrive by lifetime tin (`src/content/targets.ts`), each with a NEW ENEMY entrance, and only while the player is
 aiming (`arrivals` in `src/main.ts`). Levels are bought: pay per hit rises quickly and levels off, every level lifts all
 tin a little (so shooting never outgrows the helpers), and levels 2, 4, 7 and 11 bring more of them.
@@ -54,7 +55,8 @@ A road trip keeps the targets and resets their levels.
 **The scenery answers back.** Sunflowers go poof, windows shatter, the rubber duck deflates, the washing gets holes and
 picket boards spin to a new colour, and the chimney drops bricks. In free play these shots are neither hits nor misses: no pay, and no broken streak.
 Everything but the paint mends itself.
-**The gun** starts as a twig and changes its look at the levels in `src/content/gun.ts`, with widening gaps.
+**The gun** starts as a twig and changes its look at the levels in `src/content/gun.ts`: the first level swaps the twig,
+then each look stays for at least two levels.
 
 ## Look
 Low-poly, flat-shaded, sunlit; long soft shadows, chunky toy shapes. UI is **vitreous enamel signage**: cobalt plates
@@ -76,3 +78,5 @@ for text. No neon, no glassmorphism, no emoji icons, no tracked capitals.
 - `src/core` is pure (no DOM, no Date.now, no Math.random except through injected `now`/`rng`) and tested.
 - 60 fps on a laptop iGPU. No allocation in hot loops where easy to avoid; dispose what you create.
 - Mouse first; touch and trackpad must work in cursor mode.
+- On touch a thumb must never hide or fail to reach its target: a hooked fish is followed by dragging anywhere, a hold below
+  a balloon grabs it, and the leaf blower reaches every edge and turns back at the hedge.

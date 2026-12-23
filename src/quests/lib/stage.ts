@@ -15,6 +15,8 @@ export interface Spec {
   toys: [string, string, string, string];
   /** Touch only: how far above the finger the reticle sits, in CSS px. */
   touchLift?: number;
+  /** Touch: let the aim reach every edge, though it floats above a finger that has to stay on the glass. */
+  toEdges?: boolean;
   cursor?: string;
 }
 export interface Env {
@@ -47,6 +49,16 @@ export interface Game {
 
 /** Aim pixels per finger pixel while dragging. */
 export const DRAG = 1.3;
+/** As near the rim as a fingertip comfortably gets, px. */
+const RIM = 16;
+/** Where a finger at x, y aims: `lift` above it, less and less toward the bottom, and slightly spread sideways. */
+export function toEdges(x: number, y: number, w: number, h: number, lift: number): [number, number] {
+  return [w / 2 + (x - w / 2) * (w / (w - 2 * RIM)), y - lift * clamp((h - RIM - y) / (2 * lift))];
+}
+/** The other way round: where to put the finger. */
+export function fromEdges(x: number, y: number, w: number, h: number, lift: number): [number, number] {
+  const low = h - RIM; return [w / 2 + (x - w / 2) * ((w - 2 * RIM) / w), y < low - 3 * lift ? y + lift : Math.max(y, (y + low / 2) / 1.5)];
+}
 /** Hooks for src/quests/dev.html. Untouched in the real game. */
 export const questDebug = {
   manual: false, speed: 1, stages: 0, frames: 0,
@@ -219,7 +231,10 @@ export function mountGame(host: HTMLElement, ctx: QuestCtx, spec: Spec, make: (e
     if (touch && game.drag?.()) {
       // A new touch only takes hold; moving it moves the aim, a little faster than the finger.
       if (e.type !== 'pointerdown') { ptr.x = clamp(ptr.x + (x - fx) * DRAG, 0, view.w); ptr.y = clamp(ptr.y + (y - fy) * DRAG, 0, view.h); }
-    } else { ptr.x = clamp(x, 0, view.w); ptr.y = clamp(y - (touch ? spec.touchLift ?? 0 : 0), 0, view.h); }
+    } else {
+      const lift = touch ? spec.touchLift ?? 0 : 0, [ax, ay] = touch && spec.toEdges ? toEdges(x, y, view.w, view.h, lift) : [x, y - lift];
+      ptr.x = clamp(ax, 0, view.w); ptr.y = clamp(ay, 0, view.h);
+    }
     fx = x; fy = y;
   };
   const release = (cancelled: boolean) => {

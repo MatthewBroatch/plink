@@ -131,6 +131,16 @@ class Leaves implements Game {
     this.dir = this.tdir = Math.atan2(to.y - py, to.x - px) + rand(-0.38, 0.38); this.gx = px - Math.cos(this.dir) * 46; this.gy = py - Math.sin(this.dir) * 46;
   }
 
+  /** How hard the nozzle is up against the hedge: left, right, top, bottom, each 0..1. */
+  private atHedge() { const n = (d: number) => clamp((95 - d) / 45); return [n(this.px), n(this.W - this.px), n(this.py - 10), n(this.H - this.py)] as const; }
+  /** A thumb cannot get behind a leaf in the corner, so pushing into the hedge turns the blower round to blow back out. */
+  private turned(): number {
+    const [l, r, t, b] = this.atHedge(), most = Math.max(l, r, t, b); let c = Math.cos(this.tdir), s = Math.sin(this.tdir);
+    if (!most) return this.tdir;
+    c *= 1 - 2 * (c < 0 ? l : r); s *= 1 - 2 * (s < 0 ? t : b);
+    const a = Math.atan2(this.tarp.y - this.py, this.tarp.x - this.px); return Math.atan2(s + Math.sin(a) * 0.35 * most, c + Math.cos(a) * 0.35 * most);
+  }
+
   // ---------- Update ----------
   update(dt: number, time: number) {
     this.t = time;
@@ -140,7 +150,7 @@ class Leaves implements Game {
     const TOW = 46; let dx = this.px - this.gx, dy = this.py - this.gy, d = Math.hypot(dx, dy);
     if (d > 9) this.tdir = Math.atan2(dy, dx);
     if (d > TOW) { this.gx = this.px - (dx / d) * TOW; this.gy = this.py - (dy / d) * TOW; }
-    this.dir += angDiff(this.dir, this.tdir) * damp(15, dt);
+    this.dir += angDiff(this.dir, ptr.touch ? this.turned() : this.tdir) * damp(15, dt);
     const on = ptr.down && env.playing;
     this.power += ((on ? 1 : 0) - this.power) * damp(on ? 8 : 6, dt); if (this.power < 0.01) this.power = 0;
     env.ctx.sfx.loop('blower', env.playing ? this.power : 0);
@@ -153,7 +163,8 @@ class Leaves implements Game {
     const { grid, gw, cell } = this; grid.fill(0);
     for (let i = 0; i < this.n; i++) if (this.live[i] === 1) grid[Math.floor(this.y[i]! / cell) * gw + Math.floor(this.x[i]! / cell)]!++;
 
-    let moved = 0;
+    // On touch, leaves pinned between nozzle and hedge count as in front of it.
+    const behind = ptr.touch ? 14 + 36 * Math.max(...this.atHedge()) : 14; let moved = 0;
     for (let i = 0; i < this.n; i++) {
       if (!this.live[i]) continue;
       if (this.live[i] === 2) { this.settle(i, dt); continue; }
@@ -162,7 +173,7 @@ class Leaves implements Game {
       let ax = 0, ay = 0, wind = 0;
       if (this.power > 0) {
         const rx = x - nx, ry = y - ny, along = rx * cx + ry * cy;
-        if (along > -14 && along < R) {
+        if (along > -behind && along < R) {
           const lat = -rx * cy + ry * cx, wid = 15 + Math.max(0, along) * tan, q = lat / wid;
           if (q > -2 && q < 2) {
             const s = this.force * this.power * Math.exp(-q * q * 1.25) * Math.pow(1 - Math.max(0, along) / R, 0.75), tb = noise(time * 6 + i * 1.7) * 0.2, side = tb - q * this.pull;
@@ -477,7 +488,8 @@ class Leaves implements Game {
   }
   probe() {
     const l: { x: number; y: number }[] = []; for (let i = 0; i < this.n; i++) if (this.live[i] === 1) l.push({ x: this.x[i]!, y: this.y[i]! });
-    return { k: this.k, W: this.W, H: this.H, leaves: l, tarp: { ...this.tarp }, cat: { x: this.cat.x, y: this.cat.y, stir: this.cat.stir }, beds: this.beds.map((b) => ({ x: b.x, y: b.y, rx: b.rx, ry: b.ry })), finds: this.finds.filter((f) => f.state === 1).map((f) => ({ x: f.x, y: f.y })) };
+    const put = (i: number, x: number, y: number) => { this.x[i] = x; this.y[i] = y; this.z[i] = this.vx[i] = this.vy[i] = this.vz[i] = 0; this.live[i] = 1; };
+    return { put, k: this.k, W: this.W, H: this.H, leaves: l, tarp: { ...this.tarp }, cat: { x: this.cat.x, y: this.cat.y, stir: this.cat.stir }, beds: this.beds.map((b) => ({ x: b.x, y: b.y, rx: b.rx, ry: b.ry })), finds: this.finds.filter((f) => f.state === 1).map((f) => ({ x: f.x, y: f.y })) };
   }
   dispose() { freeCanvas(this.bg, this.canopy, this.heap, ...this.sprites, ...this.shade, ...this.flowerArt); }
 }
@@ -525,7 +537,7 @@ function drawFindArt(g: G, id: string, r: number) {
 export const leaves: QuestModule = {
   id: 'leaves',
   mount: (host, ctx) => mountGame(host, ctx, {
-    title: 'Leaf Blower', seconds: 65, touchLift: 70,
+    title: 'Leaf Blower', seconds: 65, touchLift: 70, toEdges: true,
     line: 'Hold to blow. Herd the leaves onto the tarp or into the compost. Spare the flowers and let the cat sleep.',
     toys: ['wide nozzle', 'bigger tarp', 'soft muffler', 'double-value compost'],
   }, (env) => new Leaves(env)),
