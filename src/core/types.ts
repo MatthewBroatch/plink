@@ -213,6 +213,8 @@ export interface GameState {
   stats: { shots: number; hits: number; bulls: number; trackSec: number; golden: number; pops: number; coins: number; /** Enemies of the road trip stops beaten. */ locals: number; playSec: number; /** Time with the game on screen. */ seenSec: number; bestTps: number; startedAt: number };
   /** The latest round of the day played: best score, how it grew, and how many goes. `days` counts days with a round, `wins` friends beaten. */
   daily: { day: number; best: number; trace: number[]; tries: number; days: number; wins: number };
+  /** Live races finished and won. */
+  live: { races: number; wins: number };
   /** The last challenge that arrived by link, so it can be raced again. */
   rival: { day: number; name: string; trace: number[]; beaten: boolean } | null;
   /** What friends see on a challenge. Goes nowhere but into the links the player sends. */

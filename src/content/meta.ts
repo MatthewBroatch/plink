@@ -96,5 +96,7 @@ export const TUNE = {
   localEvery: 55, localHits: 12, localSec: 8,
   /** The first round of the day pays a ticket and this many seconds of helpers, with more for each rank. */
   dailySec: 40, dailyRankSec: 20,
+  /** Winning a live race: this much on all tin for this long. Coming second pays seconds of helpers. */
+  champMult: 2, champSec: 360, secondSec: 60,
   windfallSec: 15, questSec: 240, drillSec: 12, drillRankSec: 22,
 };

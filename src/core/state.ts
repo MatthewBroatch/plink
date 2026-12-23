@@ -19,7 +19,7 @@ export function newState(now: number): GameState {
     tickets: 2, ticketT: 0, ribbons: 0, ribbonsEver: 0, perks: {}, prestiges: 0,
     zone: 'backyard', buffs: [], goldenIn: 60, todo: 0, achievements: [], seen: [],
     stats: { shots: 0, hits: 0, bulls: 0, trackSec: 0, golden: 0, pops: 0, coins: 0, locals: 0, playSec: 0, seenSec: 0, bestTps: 0, startedAt: now },
-    daily: { day: 0, best: 0, trace: [], tries: 0, days: 0, wins: 0 }, rival: null, name: '',
+    daily: { day: 0, best: 0, trace: [], tries: 0, days: 0, wins: 0 }, live: { races: 0, wins: 0 }, rival: null, name: '',
     settings: structuredClone(DEFAULT_SETTINGS), savedAt: now,
   };
 }

@@ -5,6 +5,6 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 export default defineConfig({
   base: './',
   plugins: [viteSingleFile()],
-  test: { exclude: ['dist/**', 'node_modules/**'] },
+  test: { include: ['tests/**/*.test.ts'] },
   build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
 });

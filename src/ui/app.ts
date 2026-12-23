@@ -1,6 +1,8 @@
 import type { Game, GameEvent, QuestPayout, DrillPayout, RoundPayout, AwayReport } from '../core/game';
 import { NAME_MAX, challengeLink, cleanName, dayOf, roundOf, untilNext, type Ghost } from '../core/round';
 import { COUNT_SITE, refused } from '../counts';
+import { inviteLink, newRoom, raceOf } from '../live/protocol';
+import { liveOn, type LiveNow } from '../live/client';
 import { masteryXpAt, skillXpAt } from '../core/game';
 import type { DrillDef, DrillResult, QuestId, QuestResult, Resource, Settings, Sfx } from '../core/types';
 import { RANK_NAMES } from '../core/types';
@@ -24,6 +26,11 @@ export interface Actions {
   /** Something worth counting happened in the interface. */
   count(what: string): void;
   startQuest(id: QuestId, practice: boolean): void;
+  /** Live races: looking for one goes on behind everything else. */
+  live(): LiveNow;
+  findRace(room: string | null): void;
+  stopRace(): void;
+  answerRace(yes: boolean): void;
   settingsChanged(): void;
   /** The player's mouse goes to a dialog, and comes back after it if they were aiming. */
   lendMouse(): void;
@@ -61,7 +68,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     v.watch(() => String(game.streak), () => { if (game.streak < was && was >= 5 && !s().settings.reducedMotion) e.animate([{ translate: '-7px' }, { translate: '6px' }, { translate: '-4px' }, { translate: '0' }], 260); was = game.streak; });
     return e;
   };
-  const hud = new View('div.hud', () => [s().buffs.map((b) => b.id).join(), s().todo, rv.rate, rv.flow, rv.todo && ready(), rv.next, game.mods().streak > 0].join('|'), (v) => {
+  const hud = new View('div.hud', () => [s().buffs.map((b) => b.id).join(), s().todo, rv.rate, rv.flow, rv.todo && ready(), rv.next, game.mods().streak > 0, act.live().at === 'queue'].join('|'), (v) => {
     const todo = TODOS[s().todo];
     return [
       h('div.counter', null, svg(TIN), h('div', null, tin, rv.rate && v.text('span.rate', () => `${fmt(game.tps())} per second`))),
@@ -69,6 +76,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
         h('span', null, 'Flow'), v.bar('b.bar', () => s().flow), v.text('strong', () => mult(Math.round(game.flowMult() * 100) / 100))),
       game.mods().streak > 0 && streakPlate(v),
       ...s().buffs.map((b) => h('div.buff', null, h('span', null, `${b.name} ${mult(b.mult)}`), v.bar('b.bar', () => { const x = s().buffs.find((y) => y.id === b.id); return x ? x.left / x.total : 0; }))),
+      act.live().at === 'queue' && h('div.flow.seek', null, h('i'), v.text('span', looking)),
       rv.todo && todo && ready() && h('div.todo', null, h('span', null, 'To do'), h('strong', null, todo.text), todo.at && v.bar('b.bar', () => { const [a, n] = todo.at!(game); return a / n; })),
       rv.next && v.block('div.next', () => nextUp(game)?.name ?? '', () => { const n = nextUp(game)!; return [h('span', null, `Next: ${n.name}`), v.bar('b.bar', () => nextUp(game)?.at ?? 1), v.text('small', () => { const m = nextUp(game); return m ? `${fmt(m.have)} of ${fmt(m.need)} tin` : ''; })]; }),
     ];
@@ -84,6 +92,18 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     ];
   });
   keys.el.hidden = true;
+  /** What the search is up to, in a few words. */
+  function looking(): string { const l = act.live(); return l.at !== 'queue' ? '' : !l.online && Date.now() - l.since > 4000 ? 'Reconnecting…' : `${l.room ? 'Waiting for your friend' : 'Looking for a race'} ${time((Date.now() - l.since) / 1000)}`; }
+  // Someone is there: this sits above everything, shop included, and F answers it without letting go of the mouse.
+  const call = new View('div.call', () => { const l = act.live(); return l.at === 'found' ? `f${l.seed}${l.yes}` : l.at === 'race' && l.home ? 'home' : ''; }, (v) => {
+    const l = act.live();
+    if (l.at === 'race' && l.home) return [h('strong', null, `Waiting for ${l.foe} to finish`)];
+    if (l.at !== 'found') return [];
+    const d = raceOf(l.seed);
+    if (l.yes) return [h('strong', null, `You’re in. Waiting for ${l.foe}`), h('span', null, `${d.name}: ${d.round.twist.text}`)];
+    return [h('strong', null, `${l.foe} is up for a race`), h('span', null, `${d.name}: ${d.round.twist.text}`), v.bar('b.bar', () => { const x = act.live(); return x.at === 'found' ? Math.max(0, (x.till - Date.now()) / 15_000) : 0; }),
+      h('div', null, h('button.quiet', { id: 'race-no', onclick: () => act.answerRace(false) }, 'Skip'), h('button.go', { id: 'race-yes', onclick: () => act.answerRace(true) }, 'Race', h('kbd', null, 'F')))];
+  });
   const promptEl = h('button.prompt', { id: 'prompt', hidden: true, onclick: () => usePrompt() });
   const fps = h('div.fps', { hidden: true });
   const stage = h('div.stage', null, range, hud.el, gear, keys.el, promptEl, toasts);
@@ -95,7 +115,7 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
   const panel = h('section.panel', { role: 'dialog', 'aria-label': 'Shop', tabindex: '-1' },
     h('header', null, h('h1', null, 'Shop'), h('div.purse', null, svg(TIN), purse), h('button.quiet', { id: 'close-shop', onclick: () => { sfx.play('click'); closeShop(); } }, 'Back to the yard', h('kbd', null, 'E'))), nav, body);
   const shade = h('div.shop-shade', { hidden: true, onclick: (e: Event) => { if (e.target === shade) closeShop(); } }, panel);
-  root.replaceChildren(stage, shade, quest, modalHost, fps);
+  root.replaceChildren(stage, shade, quest, modalHost, call.el, fps);
 
   const buy = (ok: boolean) => { sfx.play(ok ? 'buy' : 'deny'); if (ok) tick(); };
   const price = (v: View, get: () => string, can: () => boolean, onclick: () => void, id: string, label = '') => {
@@ -190,8 +210,20 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
         h('button.go', { id: 'daily-play', onclick: () => race(day, mine(day)) }, done ? 'Go again' : 'Play')),
       r && h('div.rival', null, h('span', null, h('b', null, r.name), ` got ${num(r.trace.at(-1)!)} in round ${r.day}${r.beaten ? '. You beat it.' : ''}`), h('button.quiet', { id: 'rival', onclick: () => race(r.day, r) }, 'Race')));
   }
-  const drills = new View('div.view', () => [today(), s().daily.day, s().daily.tries, s().rival?.name, s().rival?.day, s().rival?.beaten].join() + DRILLS.map((d) => [+game.drillOpen(d.id), s().drills[d.id]?.plays ?? 0].join(':')).join() + s().xp.speed.toFixed(0).length, (v) => [
-    dailyCard(v),
+  function liveCard(v: View) {
+    const l = act.live(), idle = l.at === 'off';
+    return h('div.card.live', null,
+      h('p.kind', null, 'Live race'),
+      h('div.card-top', null, h('strong', null, 'You against someone, right now'), s().live.races > 0 && h('em', null, `${s().live.wins} of ${s().live.races} won`)),
+      h('p', null, `Thirty seconds, a surprise drill, the same targets for both. The winner gets ${mult(TUNE.champMult)} tin for ${TUNE.champSec / 60} minutes.`),
+      h('div.facts', null, h('span', null, 'Takes a ticket when it starts'), h('span', null, `You have ${s().tickets}`)),
+      idle ? h('div.card-foot', null, h('button.quiet', { id: 'live-invite', onclick: () => entry() && invite() }, 'Invite a friend'), h('button.go', { id: 'live-find', onclick: () => entry() && (sfx.play('click'), act.findRace(null), tick()) }, 'Find a race'))
+        : h('div.card-foot', null, v.text('span', () => looking() || 'Race on'), h('button.quiet', { id: 'live-stop', onclick: () => { act.stopRace(); tick(); } }, 'Stop looking')),
+      !idle && h('p.note', null, 'Carry on playing. We’ll call you when someone turns up.'));
+  }
+  function entry(): boolean { if (s().tickets > 0) return true; sfx.play('deny'); toast('No tickets', 'A live race takes one. They print every few minutes.'); return false; }
+  const drills = new View('div.view', () => [act.live().at, s().live.races, s().tickets, today(), s().daily.day, s().daily.tries, s().rival?.name, s().rival?.day, s().rival?.beaten].join() + DRILLS.map((d) => [+game.drillOpen(d.id), s().drills[d.id]?.plays ?? 0].join(':')).join() + s().xp.speed.toFixed(0).length, (v) => [
+    dailyCard(v), liveOn() && liveCard(v),
     h('p.lead', null, 'Thirty seconds, one skill. Your best rank in each drill raises all tin by 6% a step, for good.'),
     // One locked drill at most: what is next, not everything that is missing.
     ...DRILLS.filter((d) => game.drillOpen(d.id) || d === DRILLS.find((x) => !game.drillOpen(x.id))).map((d) => {
@@ -385,6 +417,34 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
       h('p.note', null, 'Your name and score travel inside the link. They are not stored anywhere else.'),
     ], [{ label: 'Done' }], 'settings');
   }
+  function invite() {
+    const room = newRoom(), text = h('textarea', { id: 'invite-text', rows: '3', readonly: true, 'aria-label': 'Your invite' }) as HTMLTextAreaElement, note = h('p.note', { role: 'status' });
+    text.value = `Race me live in PLINK, right now:\n${inviteLink(location.href, room)}`;
+    const name = h('input', { id: 'my-name', type: 'text', maxlength: NAME_MAX, value: s().name, placeholder: 'Your name', autocomplete: 'nickname', spellcheck: 'false', oninput: () => { s().name = cleanName((name as HTMLInputElement).value); } });
+    const wait = () => { act.findRace(room); act.count('live-invite'); tick(); }; // a quick friend must not find the room empty
+    const copy = () => { text.select(); navigator.clipboard?.writeText(text.value).then(() => { note.textContent = 'Copied. Paste it to a friend.'; }, () => { note.textContent = 'Copy it from the box.'; }); wait(); };
+    modal('Invite a friend', [
+      h('p', null, 'Send this, then carry on playing. We’ll call you as soon as they open it.'),
+      h('label.field.wide', { for: 'my-name' }, h('span', null, 'Your name'), name), text,
+      h('div.btns.left', null, h('button.go', { id: 'copy-invite', onclick: copy }, 'Copy'), typeof navigator.share === 'function' && h('button.quiet', { onclick: () => { navigator.share!({ text: text.value }).then(wait, () => { /* changed their mind */ }); } }, 'Send with…')), note,
+      h('p.note', null, 'Keep the game open: the link works while you are here. Your friend sees your name and score, and neither is kept.'),
+    ], [{ label: 'Cancel', run: () => { act.stopRace(); tick(); } }, { label: 'Wait for them', main: true, run: () => { act.findRace(room); tick(); } }], 'settings');
+  }
+  /** A friend's live invite. */
+  function invited(room: string) {
+    modal('A friend wants a live race', [
+      h('p', null, 'Thirty seconds, a surprise drill, and the same targets for both of you at the same moment.'),
+      h('div.gain', null, h('span', null, 'The winner gets'), h('strong', null, `${mult(TUNE.champMult)} tin for ${TUNE.champSec / 60} minutes`)), h('p', null, 'It takes one ticket.'),
+    ], [{ label: 'Not now' }, { label: 'I’m in', main: true, run: () => { if (entry()) { act.findRace(room); tick(); } } }]);
+  }
+  function raceResult(r: { you: number; them: number; won: boolean | null; left: boolean; foe: string; room: string | null }, tin: number) {
+    sfx.play(r.won ? 'rankUp' : 'drillEnd');
+    modal(r.won ? `You beat ${r.foe}` : r.won === null ? 'Dead heat' : `${r.foe} wins`, [
+      h('div.score', null, h('strong', null, num(r.you)), h('span', null, r.left ? `${r.foe} left before the end` : r.won === null ? `Exactly the same as ${r.foe}` : `${num(Math.abs(r.you - r.them))} ${r.won ? 'ahead' : 'behind'}`)),
+      h('div.sources', null, h('div', null, h('span', null, r.foe), h('strong', null, num(r.them))),
+        h('div', null, h('span', null, r.won ? 'Your prize' : r.won === null ? 'Your ticket' : 'For your trouble'), h('strong', null, r.won ? `${mult(TUNE.champMult)} tin for ${TUNE.champSec / 60} minutes` : r.won === null ? 'Back in your pocket' : `+${fmt(tin)} tin`))),
+    ], [{ label: r.room ? 'Race again' : 'Find another', run: () => { if (entry()) { act.findRace(r.room); tick(); } } }, { label: 'Back to the yard', main: true }], r.won ? 'up' : '');
+  }
   /** Someone followed a friend's link. It works from the very first second, before there is even a yard. */
   function challenged(day: number, ghost: Ghost) {
     const d = roundOf(day, ghost);
@@ -577,10 +637,10 @@ export function createApp(root: HTMLElement, game: Game, sfx: Sfx, act: Actions)
     if (shopOpen()) purse.textContent = fmt(Math.floor(s().tin));
     keys.el.classList.toggle('news', tabBtns.some((b) => !b.hidden && b.classList.contains('news')));
   }
-  function tick() { layout(); hud.update(); if (!keys.el.hidden) keys.update(); if (shopOpen()) views[tab].update(); unlocks(); guide(); }
+  function tick() { layout(); hud.update(); call.update(); call.el.hidden = !call.el.childElementCount; root.classList.toggle('calling', !call.el.hidden); if (!keys.el.hidden) keys.update(); if (shopOpen()) views[tab].update(); unlocks(); guide(); }
   show('yard'); tick();
   return {
-    range, tick, toast, drillResult, roundResult, challenged, questResult, away, openQuest, closeQuest, show,
+    range, tick, toast, invited, raceResult, drillResult, roundResult, challenged, questResult, away, openQuest, closeQuest, show,
     frame() { const t = fmt(Math.floor(s().tin)); if (tin.textContent !== t) tin.textContent = t; countFrame(); },
     focus(on: boolean) { if (on) closeShop(false); root.classList.toggle('focus', on); },
     /** Aiming and shopping exclude each other: whoever takes the mouse closes the other. */

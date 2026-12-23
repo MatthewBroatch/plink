@@ -392,7 +392,9 @@ export class Drill implements Mode {
   private plate(): void {
     const b = this.def.id === 'balloon';
     this.s.hud.drill({ def: this.def, left: this.def.seconds - this.t, score: this.score, acc: this.accuracy(), streak: b ? `${this.run.toFixed(1)}` : String(this.streak), streakLabel: b ? 'held (s)' : 'streak' });
-    const g = this.def.round?.ghost; this.s.hud.race(g ? { name: g.name, them: ghostAt(g.trace, this.t), you: this.score, end: Math.max(g.trace.at(-1)!, this.score, 1) } : null);
+    const g = this.def.round?.ghost, l = this.def.round?.live;
+    if (l) { const them = l.them(); if (this.phase === 'run') l.tell(this.score); this.s.hud.race({ name: l.name, them, you: this.score, end: Math.max(them, this.score, 1) }); return; }
+    this.s.hud.race(g ? { name: g.name, them: ghostAt(g.trace, this.t), you: this.score, end: Math.max(g.trace.at(-1)!, this.score, 1) } : null);
   }
   private add(n: number): void { this.score = Math.max(0, this.score + n); }
 

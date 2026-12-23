@@ -10,10 +10,10 @@ export const COUNT_SITE: string = 'plink-game';
 const HOME = 'matthewbroatch.github.io';
 
 /** Steps passed between two looks at the save. Each can only ever be passed once per save, so nothing has to be remembered. */
-export interface Mark { seen: number; helpers: boolean; drills: boolean; quests: boolean; trips: number; days: number; wins: number }
+export interface Mark { seen: number; helpers: boolean; drills: boolean; quests: boolean; trips: number; days: number; wins: number; races: number; raceWins: number }
 export const mark = (s: GameState): Mark => ({
   seen: s.stats.seenSec, helpers: s.prestiges > 0 || Object.values(s.helpers).some((n) => n > 0), drills: Object.keys(s.drills).length > 0,
-  quests: Object.values(s.quests).some((q) => q.plays > 0), trips: s.prestiges, days: s.daily.days, wins: s.daily.wins,
+  quests: Object.values(s.quests).some((q) => q.plays > 0), trips: s.prestiges, days: s.daily.days, wins: s.daily.wins, races: s.live.races, raceWins: s.live.wins,
 });
 const STAYS = [[60, 'stayed-01-min'], [300, 'stayed-05-min'], [900, 'stayed-15-min'], [3600, 'stayed-60-min']] as const;
 export function passed(a: Mark, b: Mark): string[] {
@@ -24,6 +24,8 @@ export function passed(a: Mark, b: Mark): string[] {
   if (!a.trips && b.trips) out.push('first-road-trip');
   if (b.days > a.days) out.push('daily-round');
   if (b.wins > a.wins) out.push('challenge-won');
+  if (b.races > a.races) out.push('live-race');
+  if (b.raceWins > a.raceWins) out.push('live-race-won');
   return out;
 }
 export const countUrl = (site: string, path: string, event: boolean, from = ''): string =>

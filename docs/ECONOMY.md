@@ -19,6 +19,7 @@ tickets on side quests → take a road trip for blue ribbons, perks and a better
 - **A stop's own enemy,** about every 55 s once met: each hit pays like a can, beating it pays 12 hits or 8 s of helper
   income, whichever is more. None in the backyard, so the first run is untouched.
 - **Drill:** 12 + 22 × rank seconds of helper income, less when stale. **Quest:** up to 240 seconds of it, by score.
+- **Live race:** costs a ticket. Winning is worth about 360 s of all income, losing 60 s of helpers, so 210 s on average against a quest's 240 at best. Not in the simulation.
 - **Round of the day:** the first finish pays a ticket and 40 + 20 × rank seconds of helper income. Not in the simulation: it is one drill's worth a day.
 - **Ribbons:** 3 × (tin this trip / 17 B)^0.22, offered from 5. They multiply tin by (1 + 0.05 × ribbons ever)^0.55.
 - **Precision softening** (`precisionSoft`) is switched off.

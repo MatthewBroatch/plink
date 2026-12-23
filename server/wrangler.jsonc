@@ -1,0 +1,10 @@
+{
+  "name": "plink-live",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "ARCADE", "class_name": "LiveArcade" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveArcade"] }],
+  // No logs kept: the server should know nothing about anyone.
+  "observability": { "enabled": false }
+}

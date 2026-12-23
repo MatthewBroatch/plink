@@ -14,6 +14,8 @@ import { createRange } from './range';
 import { QUESTS } from './quests';
 import { codeIn, dayOf, readChallenge, type RoundSpec } from './core/round';
 import { countable, createCounts, refused } from './counts';
+import { createLive, liveOn } from './live/client';
+import { raceOf, roomIn } from './live/protocol';
 
 const KEY = 'plink.save';
 type Hot = { ready?: (f: (d: unknown) => void) => void; data?: unknown; snapshot(f: () => unknown): void };
@@ -54,6 +56,27 @@ function boot(handed: unknown) {
   let aiming = false, lending = false, entrance = false;
   function lendMouse() { if (document.pointerLockElement) { lending = true; range.captureMouse(false); } }
 
+  // ---------- Live races ----------
+  let paid = false;
+  const live = createLive({
+    found() { if (game.s.tickets < 1) { live.no(); return; } sfx.play('golden', { pitch: 1.2 }); app.tick(); },
+    go(seed, foe) {
+      if (drill || quest || entrance) { live.stop(); return; }
+      app.closeDialogs(); paid = game.enterRace(); save();
+      drill = raceOf(seed, { name: foe, them: live.them, tell: live.tell }); app.focus(true); app.tick(); range.startDrill(drill);
+    },
+    end(r) { paid = false; app.raceResult(r, game.finishRace(r.won).tin); save(); app.tick(); },
+    again() { app.toast('They passed', 'Still looking for someone else.'); },
+    missed() { app.toast('You missed a race', 'Look again from the Drills tab when you’re ready.'); },
+    lost() { if (paid) game.refundRace(); paid = false; app.toast('The race was cut off', 'Your ticket is back.'); save(); },
+  }, () => game.s.name);
+  /** Looking goes on through all of this, but nobody is called to a race in the middle of something else. */
+  function mind() {
+    const busy = !!(drill || quest || entrance), at = live.now().at;
+    live.hold(busy || app.dialogOpen()); live.check();
+    if (busy && at === 'found') live.no();
+  }
+
   const app = createApp(document.getElementById('app')!, game, sfx, {
     startDrill(d) {
       if (drill || quest || entrance) return;
@@ -61,6 +84,8 @@ function boot(handed: unknown) {
       range.startDrill(d);
     },
     count: (what) => counts.send(what),
+    live: () => live.now(), findRace: (room) => { live.find(room); mind(); }, stopRace: () => live.stop(),
+    answerRace(yes) { if (!yes) { live.no(); app.tick(); return; } live.yes(); app.closeShop(); app.tick(); },
     startQuest(id, practice) {
       if (drill || quest || entrance) return;
       if (!practice && !game.startQuest(id)) return;
@@ -83,10 +108,11 @@ function boot(handed: unknown) {
     golden: () => game.golden(), balloon: () => game.balloon(), beaten: () => game.beaten(), yard: () => game.yard(), gunLook: () => game.gunLook(), teachBalloon: () => game.s.stats.pops < 3,
     drillFinished(r) {
       const d = drill!; drill = null; app.focus(false);
+      if (d.round?.live) { live.done(r.score); app.tick(); return; } // the result comes once both are home
       if (d.round) app.roundResult(d, r, game.finishRound(r, d as DrillDef & { round: RoundSpec }, dayOf(Date.now()))); else app.drillResult(d, r, game.finishDrill(r));
       save();
     },
-    drillAborted() { drill = null; app.focus(false); },
+    drillAborted() { if (drill?.round?.live && live.now().at === 'race') { live.stop(); paid = false; app.toast('You left the race', 'It goes to the other one.'); } drill = null; app.focus(false); },
     pointerLockChanged(l) { if (l) aiming = true; else if (!lending) aiming = false; lending = false; app.locked(l); },
   };
   const range = createRange(app.range, api);
@@ -118,7 +144,7 @@ function boot(handed: unknown) {
   app.range.addEventListener('pointermove', () => { movedAt = performance.now(); }, true);
   function arrivals(dt: number) {
     const star = game.nextTarget(), local = star ? null : game.nextLocal(), id = star ?? local?.id, now = performance.now();
-    if (!id || entrance) return;
+    if (!id || entrance || live.now().at === 'found' || live.now().at === 'race') return;
     const here = !document.hidden && !drill && !quest && !app.dialogOpen() && !app.shopOpen()
       && (!!document.pointerLockElement || now - shotAt < 4000 || (game.s.settings.aimMode === 'cursor' && now - movedAt < 1500));
     settled = here ? settled + dt : 0;
@@ -147,6 +173,8 @@ function boot(handed: unknown) {
 
   // A friend's challenge arrives in the part of the address after #, which browsers never send to a server.
   function invited() {
+    const room = roomIn(location.hash);
+    if (room) { history.replaceState(null, '', location.pathname + location.search); if (liveOn()) app.invited(room); return; }
     const code = codeIn(location.hash); if (!code) return;
     history.replaceState(null, '', location.pathname + location.search);
     const c = readChallenge(code);
@@ -161,11 +189,11 @@ function boot(handed: unknown) {
     const dt = advance();
     app.frame();
     game.s.stats.seenSec += Math.min(dt, 1);
-    if ((uiIn -= dt) <= 0) { uiIn = 0.1; app.tick(); arrivals(0.1); counts.look(); }
+    if ((uiIn -= dt) <= 0) { uiIn = 0.1; mind(); app.tick(); arrivals(0.1); counts.look(); }
     if ((saveIn -= dt) <= 0) { saveIn = 10; save(); }
   }
   requestAnimationFrame(frame);
-  setInterval(() => { if (document.hidden) { advance(); document.title = `${fmt(game.s.tin)} tin · PLINK`; } }, 1000);
+  setInterval(() => { if (document.hidden) { advance(); mind(); document.title = live.now().at === 'found' ? 'Race found! · PLINK' : `${fmt(game.s.tin)} tin · PLINK`; } }, 1000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); quest?.setPaused(true); } else { document.title = 'PLINK'; quest?.setPaused(false); } });
   addEventListener('pagehide', save);
   addEventListener('storage', (e) => {
@@ -177,6 +205,7 @@ function boot(handed: unknown) {
     if (drill || quest || entrance || app.dialogOpen() || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return;
     if (e.repeat) return;
     const k = e.key.toLowerCase();
+    if (k === 'f' && live.now().at === 'found') { live.yes(); app.closeShop(); app.tick(); return; }
     if (k === 'b') return app.quickBuy();
     if (k === 'f') return app.usePrompt();
     if (k === 'e') return app.shopOpen() ? app.closeShop() : app.canShop() ? app.openShop() : range.captureMouse(true);
@@ -186,6 +215,6 @@ function boot(handed: unknown) {
   });
   hot?.snapshot(() => ({ save: serialize(Object.assign(game.s, { savedAt: Date.now() })) }));
 
-  if (import.meta.env.DEV) Object.assign(window, { plink: { game, app, range, DRILLS } });
+  if (import.meta.env.DEV) Object.assign(window, { plink: { game, app, range, DRILLS, live } });
 }
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);

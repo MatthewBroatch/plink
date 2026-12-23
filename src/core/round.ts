@@ -25,7 +25,9 @@ export const ROUND_SECONDS = 60;
 export const TRACE_STEP = 2, TRACE_LEN = ROUND_SECONDS / TRACE_STEP;
 export interface Ghost { name: string; trace: number[]; /** The player's own best, not a friend. */ self?: boolean }
 /** Rides along on the DrillDef while a round is played. */
-export interface RoundSpec { day: number; seed: number; twist: TwistDef; ghost: Ghost | null }
+export interface RoundSpec { day: number; seed: number; twist: TwistDef; ghost: Ghost | null; /** Set in a live race (src/live), which has no day and no ghost. */ live?: Live | null }
+/** Someone on the other end, right now. */
+export interface Live { name: string; them(): number; tell(score: number): void }
 
 /** Small, fast and good enough: mulberry32. */
 export function rng(seed: number): () => number {

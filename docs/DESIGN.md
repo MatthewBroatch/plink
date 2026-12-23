@@ -73,6 +73,15 @@ then each look stays for at least two levels.
 - A challenge link holds the day, a name and the score every two seconds, after the #, which browsers do not send to a server. Links
   are untrusted: anything not whole and sensible is refused. Someone determined can forge one. Beating a friend is counted, never paid.
 
+## Live races
+- Thirty seconds against a person, same drill, twist and targets, from one seed (`src/live/protocol.ts`). A ticket is taken at the starting line, never
+  for looking. The winner gets double tin for six minutes (wins add time, to twelve at most), second place gets a little tin, a dead heat or a cut-off race gives the ticket back.
+- Looking happens in the background: the yard, shop, drills and quests all carry on, and nobody is called while busy. F answers, so the mouse stays put.
+- Strangers see names the server deals out, never typed ones. Typed names only cross between friends with the same invite link.
+- `server/` is a Cloudflare Worker with one Durable Object. Its rules are in `src/live/arcade.ts`, tested without Cloudflare. It keeps nothing: what it knows lives
+  on the connection. Scores come from the players, so a cheat can win; the prize only touches their opponent's pride and a save they could edit anyway.
+- `LIVE_URL` in `src/live/client.ts` switches it on. Local: `npm run dev` in `server/`, then the game's own dev server. Bump `LIVE_V` when a race would play differently.
+
 ## Play counts
 - `src/counts.ts` sends one tiny request per step to GoatCounter: opened, minutes played, first helper, drill, side quest and trip, daily
   round, challenges. No cookies, no ids, no names. Only sent from the real page. Totals: plink-game.goatcounter.com.

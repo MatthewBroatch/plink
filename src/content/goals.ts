@@ -62,6 +62,8 @@ export const ACHIEVEMENTS: Achievement[] = [
     .map(([k, t]) => n(`locals${k}`, t, `Beat ${k} enemies on the road`, (g) => g.s.stats.locals >= k)),
   ...([[1, 'Punctual'], [7, 'Part of the Furniture'], [30, 'Set Your Watch by Them']] as const)
     .map(([k, t]) => n(`daily${k}`, t, `Play today’s round on ${k} ${k === 1 ? 'day' : 'different days'}`, (g) => g.s.daily.days >= k)),
+  ...([[1, 'Fair and Square'], [10, 'Do You Practise?'], [50, 'Local Legend']] as const)
+    .map(([k, t]) => n(`live${k}`, t, `Win ${k} live ${k === 1 ? 'race' : 'races'}`, (g) => g.s.live.wins >= k)),
   n('rival', 'No Hard Feelings', 'Beat a friend’s challenge', (g) => g.s.daily.wins >= 1),
   ...([[25, 'Finders Keepers'], [500, 'Coin Collector'], [3000, 'Mint Condition']] as const)
     .map(([k, t]) => n(`coins${k}`, t, `Hit coins ${k.toLocaleString('en')} times`, (g) => g.s.stats.coins >= k)),

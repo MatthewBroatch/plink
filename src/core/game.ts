@@ -101,7 +101,7 @@ export class Game {
   flowMult() { return 1 + this.s.flow * (this.mods().flowMax - 1); }
   buff(id: string) { return this.s.buffs.reduce((x, b) => (b.id === id ? x * b.mult : x), 1); }
   /** Timed boosts on all tin. */
-  private rush() { return this.buff('frenzy') * this.buff('tailwind'); }
+  private rush() { return this.buff('frenzy') * this.buff('tailwind') * this.buff('champ'); }
   tps() { return this.baseTps() * this.flowMult() * this.rush(); }
   /** Flat pay of one average hit, before Flow. */
   rigValue(level = this.s.rig) { return gunValue(level); }
@@ -365,6 +365,19 @@ export class Game {
     if (out.won && s.rival && !s.rival.beaten && s.rival.day === day && ghost!.name === s.rival.name && ghost!.trace.at(-1) === s.rival.trace.at(-1)) { s.rival.beaten = true; d.wins++; }
     this.dirty();
     return out;
+  }
+  /** A live race costs a ticket at the starting line, never for looking. */
+  enterRace(): boolean { if (this.s.tickets < 1) return false; this.s.tickets--; return true; }
+  /** The race never got its result, through no fault of the player's. */
+  refundRace() { this.s.tickets++; }
+  /** null is a dead heat: the ticket comes back. */
+  finishRace(won: boolean | null): { tin: number } {
+    const s = this.s; s.live.races++; let tin = 0;
+    if (won) { s.live.wins++; const left = s.buffs.find((b) => b.id === 'champ')?.left ?? 0; this.boost('champ', 'Race winner', TUNE.champMult, Math.min(TUNE.champSec * 2, left + TUNE.champSec)); }
+    else if (won === null) s.tickets++;
+    else { tin = Math.max(this.baseTps() * TUNE.secondSec, this.plainShot() * 15); this.earn(tin); }
+    this.dirty();
+    return { tin };
   }
   /** A challenge has arrived by link. The same one again keeps what is known about it. */
   challenged(c: Challenge) {
