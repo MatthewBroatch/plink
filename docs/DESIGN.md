@@ -75,7 +75,7 @@ then each look stays for at least two levels.
 
 ## Play counts
 - `src/counts.ts` sends one tiny request per step to GoatCounter: opened, minutes played, first helper, drill, side quest and trip, daily
-  round, challenges. No cookies, no ids, no names. Dormant until `COUNT_SITE` is filled in, and only on the real page.
+  round, challenges. No cookies, no ids, no names. Only sent from the real page. Totals: plink-game.goatcounter.com.
 - Off by the switch in Settings, or when the browser sends Global Privacy Control or Do Not Track. Players are told once.
 
 ## Look

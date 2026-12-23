@@ -6,7 +6,7 @@ import type { GameState } from './core/types';
  * Off with the switch in Settings, when the browser asks not to be tracked, and everywhere but the real page.
  */
 /** The GoatCounter site code (CODE.goatcounter.com). Empty: nothing is ever sent, and the switch is hidden. */
-export const COUNT_SITE: string = '';
+export const COUNT_SITE: string = 'plink-game';
 const HOME = 'matthewbroatch.github.io';
 
 /** Steps passed between two looks at the save. Each can only ever be passed once per save, so nothing has to be remembered. */
