@@ -11,8 +11,7 @@ npm run build   # one self-contained dist/index.html
 
 How it is designed: [docs/DESIGN.md](docs/DESIGN.md). The numbers: [docs/ECONOMY.md](docs/ECONOMY.md).
 
-## Where it stands (22 December 2026)
-Paused part way through a balance pass. Everything plays, but:
-- One test fails: in `tests/pacing.test.ts` the golden barrel earns 2.7% of all tin, just under its 3% floor.
-- Prices and unlock times are still being tuned, and docs/ECONOMY.md may lag behind the code.
-- Still to check: mouse capture with the new controls, how the new sounds come across, and the new yard on a phone.
+## Where it stands (23 December 2026)
+Everything plays, all tests pass, and the first balance pass is finished. Play it at https://matthewbroatch.github.io/plink/
+
+Still to check by hand: mouse capture with the new controls, how the new sounds come across, and touch on a real phone.

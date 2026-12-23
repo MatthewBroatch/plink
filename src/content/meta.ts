@@ -79,7 +79,7 @@ export const TUNE = {
   /** Golden barrel boosts, and the most its levels can lengthen them. */
   rushMult: 2.5, rushSec: 10, handsMult: 4, handsSec: 8, goldenLong: 1.5,
   /** Precision levels past this count for a quarter: still worth having, without running away. */
-  precisionSoft: 50,
+  precisionSoft: 999,
   /** What each point of a hit streak adds. A hit is worth 1 to 2 points, by speed or precision. */
   streakPoint: 0.015,
   /** Each target level past the first lifts all tin, helpers included. */
@@ -91,6 +91,6 @@ export const TUNE = {
   /** Average seconds between balloons and coins, before their levels. */
   balloonEvery: 50, coinEvery: 45,
   /** A burst balloon pays this many hits, then lifts all tin for a while. */
-  balloonHits: 3, tailwind: 1.08, tailwindSec: 12,
+  balloonHits: 5, tailwind: 1.25, tailwindSec: 5,
   windfallSec: 15, questSec: 240, drillSec: 12, drillRankSec: 22,
 };
