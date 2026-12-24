@@ -31,6 +31,30 @@ const click = (p: Aimer, D: number, W: number, see: number): { t: number; miss: 
   while (!landed(p, W) && miss < 6) { miss++; t += 0.16 + moveTime(p, W, W); }
   return { t, miss };
 };
+/**
+ * Duck Row with the ducks there really are: one that is shot stays down until it comes round again, so they run short for fast
+ * players. `null` never misses and needs no time, which gives the most the drill can pay. Best value for the effort goes first.
+ */
+export function duckRun(p: Aimer | null, inner = X, sec = 30): number {
+  const edge = inner + 0.625, all = DUCK.rows.flatMap((d, row) => { const n = Math.ceil((edge * 2) / d.gap) + 1, L = n * d.gap; return Array.from({ length: n }, (_, i) => ({ row, d, L, x: -L / 2 + i * d.gap + (R() - 0.5) * 0.6, up: true })); });
+  let t = 0, s = 0, last = -1, cx = 0, cy = 2;
+  const wait = (dt: number): void => { t += dt; for (const k of all) { k.x += k.d.v * dt; while (k.x > k.L / 2) { k.x -= k.L; k.up = true; } while (k.x < -k.L / 2) { k.x += k.L; k.up = true; } } };
+  const pays = (k: { row: number; d: { pts: number } }): number => k.d.pts + (last >= 0 && last !== k.row ? DUCK.swap : 0);
+  if (p) wait(p.react);
+  while (t < sec) {
+    let k = null as (typeof all)[number] | null, best = 0;
+    for (const c of all) {
+      if (!c.up || Math.abs(c.x) > edge - 0.1) continue;
+      const v = p ? (pays(c) / (p.a + p.dwell + p.lag * 0.45 + p.b * Math.log2(Math.hypot(c.x - cx, c.d.y - cy) / (0.62 * c.d.s) + 1))) * Math.exp(gauss() * 0.25) : pays(c);
+      if (v > best) { best = v; k = c; }
+    }
+    if (!k) { wait(0.03); continue; }
+    if (p) { const c = click(p, Math.hypot(k.x - cx, k.d.y - cy), Math.max(0.2, 0.62 * k.d.s * (1 - Math.abs(k.d.v) * p.lag * 0.28)), p.lag * 0.45); wait(c.t); s = Math.max(0, s - c.miss * DUCK.miss); } else wait(0.05);
+    cx = k.x; cy = k.d.y; if (t > sec || !k.up || Math.abs(k.x) > edge) continue;
+    s += pays(k); k.up = false; last = k.row;
+  }
+  return s;
+}
 export const SIMS: Record<string, { sec: number; run: Sim }> = {
   sixpack: { sec: 30, run: (p) => { let t = p.react, s = 0; for (;;) { const c = click(p, 0.95 + R() * 1.9, 0.52, 0); t += c.t; if (t > 30) return s; s = Math.max(0, s - c.miss * SIX.miss) + SIX.hit; } } },
   caps: { sec: 30, run: (p) => { let t = 0, s = 0; for (;;) { const c = click(p, CAPS.near + R() * (CAPS.far - CAPS.near), 0.22, p.react); t += c.t; if (t > 30) return s; s = Math.max(0, s - c.miss * CAPS.miss) + capPoints(c.t); } } },
@@ -46,7 +70,7 @@ export const SIMS: Record<string, { sec: number; run: Sim }> = {
     }
   } },
   balloon: { sec: 30, run: (p) => {
-    const dt = 1 / 120, w = new Wander(0, H / 2, R), n = Math.round(p.lag / dt), hist: number[][] = [], reg = { x: X, y0: 0, y1: H };
+    const dt = 1 / 120, w = new Wander(0, H / 2, R, BALLOON.ease, BALLOON.turn), n = Math.round(p.lag / dt), hist: number[][] = [], reg = { x: X, y0: 0, y1: H };
     let x = 0, y = H / 2, s = 0, nx = 0, ny = 0;
     for (let t = 0; t < 30; t += dt) {
       const v = balloonSpeed(t / 30); w.step(dt, v, reg); hist.push([w.x, w.y, w.vx, w.vy]);
@@ -58,16 +82,7 @@ export const SIMS: Record<string, { sec: number; run: Sim }> = {
     }
     return s;
   } },
-  ducks: { sec: 30, run: (p) => {
-    let t = p.react, s = 0, last = -1;
-    for (;;) {
-      // People who know the bonus change rows most of the time; the fast row is harder to land.
-      const row = R() < 0.8 ? (last + 1 + Math.floor(R() * 2)) % 3 : Math.max(0, last), d = DUCK.rows[row]!, W = 0.62 * d.s * (1 - Math.abs(d.v) * p.lag * 0.28);
-      const c = click(p, row === last ? 1.5 : 1.0 + R() * 1.1, Math.max(0.2, W), p.lag * 0.45); t += c.t;
-      if (t > 30) return s;
-      s = Math.max(0, s - c.miss * DUCK.miss) + d.pts + (last >= 0 && last !== row ? DUCK.swap : 0); last = row;
-    }
-  } },
+  ducks: { sec: 30, run: (p) => duckRun(p) },
   fullyard: { sec: 45, run: (p) => {
     let t = p.react, s = 0, pop = 3;
     for (;;) {

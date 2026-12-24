@@ -20,6 +20,9 @@ const FITS: Record<DrillId, TwistId[]> = {
   sixpack: ['small', 'big', 'finale', 'streak', 'gold', 'steep'], caps: ['big', 'finale', 'streak', 'gold', 'steep'], quickdraw: ['small', 'finale', 'streak', 'gold'],
   ducks: ['small', 'big', 'finale', 'streak', 'gold', 'steep'], balloon: ['small', 'big', 'finale'], fullyard: ['finale', 'streak', 'gold', 'steep'],
 };
+/** Tracking has a ceiling, a flawless minute being 18,720, and feels the size of the balloon more than clicks do. */
+const BALLOON_WORTH: Partial<Record<TwistId, number>> = { small: 0.76, big: 1.06 };
+export const worthOf = (drill: DrillId, twist: TwistDef): number => (drill === 'balloon' ? BALLOON_WORTH[twist.id] : undefined) ?? twist.worth;
 export const ROUND_SECONDS = 60;
 /** The score is noted this often. The ghost is drawn between the notes. */
 export const TRACE_STEP = 2, TRACE_LEN = ROUND_SECONDS / TRACE_STEP;
@@ -52,8 +55,7 @@ function drillOn(day: number): DrillDef {
 }
 export function roundOf(day: number, ghost: Ghost | null = null): DrillDef & { round: RoundSpec } {
   const base = drillOn(day), seed = Math.floor(rng(day * 104729 + 3)() * 2 ** 32), fits = FITS[base.id], twist = TWISTS[fits[Math.floor(rng(seed ^ 0x5bd1e995)() * fits.length)]!];
-  // Tracking has a ceiling: a flawless minute is 15,600, so a bigger balloon can only help so much.
-  const by = (ROUND_SECONDS / base.seconds) * (base.id === 'balloon' && twist.id === 'big' ? 1.03 : twist.worth);
+  const by = (ROUND_SECONDS / base.seconds) * worthOf(base.id, twist);
   return { ...base, seconds: ROUND_SECONDS, thresholds: base.thresholds.map((t) => Math.round((t * by) / 100) * 100) as DrillDef['thresholds'], round: { day, seed, twist, ghost } };
 }
 /** What the ghost had after `t` seconds. */

@@ -41,10 +41,9 @@ describe('pacing', () => {
     const total = Object.values(r.split).reduce((a, b) => a + b, 0);
     // Flow is what aiming adds to the helpers' own tin.
     expect((r.split.helpers + r.split.flow) / total).toBeGreaterThan(0.35);
-    for (const k of ['drills', 'quests', 'golden', 'balloons'] as const) {
-      // The golden barrel and the balloon are each held to a quarter of what the yard pays, and the yard is a small
-      // part of all tin, so their floor is lower than the others'. Bosses take a slice too, and this is one seed: the median is 4%.
-      expect(r.split[k] / total, k).toBeGreaterThan(k === 'golden' || k === 'balloons' ? 0.015 : 0.03);
+    for (const k of ['drills', 'quests', 'balloons'] as const) {
+      // The balloon is held to a quarter of what the yard pays, and the yard is a small part of all tin, so its floor is lower. Golden barrels: golden.test.ts.
+      expect(r.split[k] / total, k).toBeGreaterThan(k === 'balloons' ? 0.015 : 0.03);
       expect(r.split[k] / total, k).toBeLessThan(0.4);
     }
     // One seed of a noisy measure: the table in docs/ECONOMY.md has the medians.

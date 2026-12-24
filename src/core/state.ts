@@ -1,6 +1,7 @@
 import type { GameState, Settings } from './types';
 import { ZONES } from '../content/meta';
 import { TARGETS } from '../content/targets';
+import { DRILLS } from '../content/drills';
 import { gunFromFine } from '../content/gun';
 import { cleanName, goodTrace } from './round';
 
@@ -49,6 +50,8 @@ function repair(s: GameState): GameState {
   for (const k of ['helpers', 'shed', 'perks', 'found', 'targets'] as const) {
     s[k] = Object.fromEntries(Object.entries(s[k]).filter(([, n]) => Number.isInteger(n) && n >= 0));
   }
+  // Duck Row once asked for more than its ducks were worth: a best from then gets the stars it earns now.
+  const ducks = s.drills.ducks; if (isObj(ducks) && Number.isFinite(ducks.best)) ducks.rank = Math.max(ducks.rank, DRILLS.find((d) => d.id === 'ducks')!.thresholds.filter((t) => ducks.best >= t).length) as typeof ducks.rank;
   if (!goodTrace(s.daily.trace)) { s.daily.trace = []; s.daily.best = 0; }
   const r: unknown = s.rival;
   s.rival = isObj(r) && Number.isInteger(r.day) && (r.day as number) > 0 && typeof r.name === 'string' && goodTrace(r.trace) ? { day: r.day as number, name: cleanName(r.name) || 'A friend', trace: r.trace, beaten: r.beaten === true } : null;

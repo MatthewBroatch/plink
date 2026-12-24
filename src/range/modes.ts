@@ -415,7 +415,7 @@ export class Drill implements Mode {
       case 'sixpack': for (let i = 0; i < SIX.up; i++) this.six(); break;
       case 'caps': this.cap(); break;
       case 'balloon': {
-        const w = new Wander(0, (r.y0 + r.y1) / 2, this.def.round ? deal(this.def.round.seed, 0) : Math.random), fly = (dt: number, t: number): void => w.step(dt, balloonSpeed(clamp(t / this.def.seconds, 0, 1)), r);
+        const w = new Wander(0, (r.y0 + r.y1) / 2, this.def.round ? deal(this.def.round.seed, 0) : Math.random, BALLOON.ease, BALLOON.turn), fly = (dt: number, t: number): void => w.step(dt, balloonSpeed(clamp(t / this.def.seconds, 0, 1)), r);
         // A round flies in even steps, so it takes the same path at any frame rate.
         let flown = 0; const STEP = 1 / 120, steps = (): void => { while (flown + STEP <= this.t) { flown += STEP; fly(STEP, flown); } };
         s.targets.spawn('balloon', w.x, w.y, BOOTH_Z, { scale: (BALLOON.r / 0.5) * k, pop: 0.2, move: (t, dt) => { if (this.def.round) steps(); else fly(dt, this.t); t.mesh.position.set(w.x, w.y, BOOTH_Z); t.mesh.rotation.z = -w.vx * 0.07; } });

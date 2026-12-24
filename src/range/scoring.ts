@@ -3,7 +3,8 @@ export const clamp = (v: number, a: number, b: number): number => (v < a ? a : v
 
 export const SIX = { hit: 100, miss: 40, up: 3 };
 export const CAPS = { hit: 100, fast: 100, full: 0.45, none: 1.8, miss: 60, near: 1.1, far: 3.6 };
-export const BALLOON = { rate: 200, ramp: 0.6, v0: 1.7, v1: 4.3, r: 0.46 };
+/** `ease` is how sharply it takes a new heading, `turn` how long it keeps one (1 is the yard's lazy balloon). */
+export const BALLOON = { rate: 240, ramp: 0.6, v0: 2, v1: 5, r: 0.38, ease: 5.5, turn: 0.85 };
 export const QUICK = { max: 500, min: 40, fast: 0.2, slow: 1.0, show: 1.6, gap: 0.3, early: 150, miss: 60, scale: 1.35 };
 export const DUCK = {
   rows: [
@@ -34,7 +35,7 @@ export interface Region { x: number; y0: number; y1: number }
 /** Smooth erratic flight: a new heading every half second or so, eased into, always steering back inside. */
 export class Wander {
   vx = 0; vy = 0; private hx = 1; private hy = 0; private left = 0;
-  constructor(public x: number, public y: number, private rng: () => number) {}
+  constructor(public x: number, public y: number, private rng: () => number, private ease = 4.5, private turn = 1) {}
   step(dt: number, speed: number, r: Region): void {
     this.left -= dt;
     const cy = (r.y0 + r.y1) / 2, hh = (r.y1 - r.y0) / 2, ex = this.x / r.x, ey = (this.y - cy) / hh;
@@ -43,9 +44,9 @@ export class Wander {
       let a = this.rng() * Math.PI * 2;
       if (out) a = Math.atan2(-ey * hh, -ex * r.x) + (this.rng() - 0.5) * 1.8;
       this.hx = Math.cos(a); this.hy = Math.sin(a) * 0.8;
-      this.left = 0.45 + this.rng() * 0.85;
+      this.left = (0.45 + this.rng() * 0.85) * this.turn;
     }
-    const k = 1 - Math.exp(-dt * 4.5);
+    const k = 1 - Math.exp(-dt * this.ease);
     this.vx += (this.hx * speed - this.vx) * k; this.vy += (this.hy * speed - this.vy) * k;
     this.x = clamp(this.x + this.vx * dt, -r.x, r.x); this.y = clamp(this.y + this.vy * dt, r.y0, r.y1);
   }

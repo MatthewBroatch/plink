@@ -1,11 +1,11 @@
 import type { DrillDef, DrillId } from '../core/types';
 import { DRILLS } from '../content/drills';
 import { QUEST_DEFS } from '../content/meta';
-import { TWISTS, rng, type Live, type RoundSpec, type TwistId } from '../core/round';
+import { TWISTS, rng, worthOf, type Live, type RoundSpec, type TwistId } from '../core/round';
 
 /** What the game and the matchmaking server say to each other. Bump LIVE_V when a race would no longer play the same: only equal versions meet. */
 /** Side-quest races have versions of their own, so the server never pairs one with a drill. Bump QUEST_V in the same way. */
-export const LIVE_V = 1, QUEST_V = 1001;
+export const LIVE_V = 2, QUEST_V = 1001;
 /** Which sort of race someone is looking for. */
 export type RaceKind = 'drill' | 'quest';
 export const RACE_SECONDS = 30, QUEST_RACE_SECONDS = 35, QUEST_RACE_LEVEL = 5, READY_SECONDS = 15;
@@ -34,7 +34,7 @@ const FITS: Record<DrillId, TwistId[]> = {
 };
 export function raceOf(seed: number, live: Live | null = null): DrillDef & { round: RoundSpec } {
   const r = rng(seed), def = DRILLS[Math.floor(r() * DRILLS.length)]!, fits = FITS[def.id], twist = TWISTS[fits[Math.floor(r() * fits.length)]!];
-  return { ...def, seconds: RACE_SECONDS, thresholds: def.thresholds.map((t) => Math.round((t * RACE_SECONDS * twist.worth) / def.seconds / 100) * 100) as DrillDef['thresholds'], round: { day: 0, seed: seed >>> 0, twist, ghost: null, live } };
+  return { ...def, seconds: RACE_SECONDS, thresholds: def.thresholds.map((t) => Math.round((t * RACE_SECONDS * worthOf(def.id, twist)) / def.seconds / 100) * 100) as DrillDef['thresholds'], round: { day: 0, seed: seed >>> 0, twist, ghost: null, live } };
 }
 
 /** The side quest of a quest race, from the same one number. Both play it with the same kit, whatever they have earned. */

@@ -18,7 +18,7 @@ describe('the round of the day', () => {
     for (let b = 0; b < 60; b++) expect(new Set(Array.from({ length: 6 }, (_, i) => roundOf(b * 6 + i + 1).id)).size).toBe(6);
   });
   it('keeps the top balloon medal within reach of a flawless minute', () => {
-    const flawless = { small: 15600, big: 15600, finale: 20176 } as Record<string, number>; let seen = 0;
+    const flawless = { small: 18720, big: 18720, finale: 24210 } as Record<string, number>; let seen = 0;
     for (let d = 1; d < 200; d++) { const r = roundOf(d); if (r.id === 'balloon') { seen++; expect(r.thresholds[4], r.round.twist.id).toBeLessThan(flawless[r.round.twist.id]! * 0.97); } }
     expect(seen).toBeGreaterThan(20);
   });
